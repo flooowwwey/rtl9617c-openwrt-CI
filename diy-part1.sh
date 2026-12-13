@@ -31,11 +31,38 @@ clone() {
   fi
 }
 
-# Argon 主题沿用上游 kenzok8 feed 的 luci-theme-argon（自带 po/zh_Hans）。
-# 其中文翻译包由 CONFIG_LUCI_LANG_zh_Hans=y 统一带出，无需换源。
+# ---- 主题兜底（与 plugins 模式无关，始终执行）----
+# Argon 主题原本来自第三方 kenzok8 feed；lyq1996 上游 2026-12-08 起删除了该 feed，
+# luci-theme-argon 包消失，固件就没有可用主题。这里检测：
+#   - 源码树/feeds 里有 Argon（ImmortalWrt 源自带）→ 保持 Argon，不动
+#   - 没有 Argon（lyq1996 源）→ 默认拉入 Fluent 主题
+# Fluent 的设置页 fluent-config 内置在主包内（view/fluent-config.js + /etc/config/fluent），
+# 不需要单独包；默认主题切换由 diy-part2.sh 的 uci-defaults 负责。
+mkdir -p "$PKG_DIR"
+has_argon=0
+if find feeds package -maxdepth 6 -type d -name "luci-theme-argon" 2>/dev/null | grep -q .; then
+  has_argon=1
+fi
+
+if [ "$has_argon" -eq 0 ]; then
+  if find package -maxdepth 6 -type d -name "luci-theme-fluent" 2>/dev/null | grep -q .; then
+    echo "跳过 luci-theme-fluent：源码树已存在同名包"
+  else
+    tmp="$(mktemp -d)/fluent"
+    if clone "https://github.com/LazuliKao/luci-theme-fluent" "$tmp" "package" \
+       && [ -f "$tmp/luci-theme-fluent/Makefile" ]; then
+      cp -r "$tmp/luci-theme-fluent" "$PKG_DIR/luci-theme-fluent"
+      echo "✅ 无 Argon，已注入默认主题 luci-theme-fluent（含 fluent-config）-> $PKG_DIR/luci-theme-fluent"
+    else
+      echo "::warning::luci-theme-fluent 拉取失败，固件可能没有可用主题"
+    fi
+  fi
+else
+  echo "检测到上游 Argon 主题，保持 Argon 为默认"
+fi
 
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
-  echo "未启用可选插件"
+  echo "未启用可选插件（主题兜底已处理）"
   exit 0
 fi
 

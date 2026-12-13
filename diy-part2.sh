@@ -104,22 +104,31 @@ EOF
 chmod +x files/etc/uci-defaults/98-luci-lang-cn
 echo "✅ uci-defaults LuCI 默认语言 -> zh_cn"
 
-# 1c. Argon 主题：argon 自带的 30_luci-theme-argon 只在首次安装时设默认主题，
-#     保留配置升级（PKG_UPGRADE=1）会跳过。这里兜底：仅当未注册 argon 主题时设置，
-#     不覆盖用户手动选过的主题。
-cat > files/etc/uci-defaults/97-luci-theme-argon <<'EOF'
+# 1c. 默认主题兜底：优先 Argon；若源码树/feeds 没有 Argon（lyq1996 上游已删
+#     kenzok8 feed），diy-part1.sh 会拉入 Fluent，这里就把 Fluent 设为默认。
+#     fluent-config 设置页内置在 luci-theme-fluent 主包内，无需单独包。
+#     只处理首次开机仍为空 / bootstrap 的 mediaurlbase，不覆盖用户手动选过的主题。
+if find feeds package -maxdepth 6 -type d -name "luci-theme-argon" 2>/dev/null | grep -q .; then
+  DEF_THEME_NAME='Argon'
+  DEF_THEME_BASE='/luci-static/argon'
+else
+  DEF_THEME_NAME='Fluent'
+  DEF_THEME_BASE='/luci-static/fluent'
+fi
+cat > files/etc/uci-defaults/97-luci-theme-default <<EOF
 #!/bin/sh
-uci -q get luci.themes.Argon >/dev/null 2>&1 && exit 0
-uci -q get luci.main.mediaurlbase 2>/dev/null | grep -q '/luci-static/' && exit 0
-uci -q batch <<'UCI'
-set luci.themes.Argon=/luci-static/argon
-set luci.main.mediaurlbase=/luci-static/argon
-commit luci
-UCI
+cur="\$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
+case "\$cur" in
+  ''|'/luci-static/bootstrap'|'/luci-static/bootstrap-dark')
+    uci -q set luci.themes.${DEF_THEME_NAME}=${DEF_THEME_BASE}
+    uci -q set luci.main.mediaurlbase=${DEF_THEME_BASE}
+    uci -q commit luci
+    ;;
+esac
 exit 0
 EOF
-chmod +x files/etc/uci-defaults/97-luci-theme-argon
-echo "✅ uci-defaults Argon 默认主题兜底"
+chmod +x files/etc/uci-defaults/97-luci-theme-default
+echo "✅ uci-defaults 默认主题兜底 -> $DEF_THEME_NAME ($DEF_THEME_BASE)"
 
 # 时区数据库（时区脚本与 LuCI 需要）
 if [ -f .config ]; then
