@@ -25,22 +25,56 @@ on:
         options:
           - lyq1996/rtl9617c-openwrt
           - crysister/rtl9617c-immortalwrt
-      device:
-        description: "机型（all=全部）"
-        required: true
-        default: all
-        type: choice
-        options:
-          - all
-          - tyfza1
-          - tyfca1-2p5g
-          - tyfza1-4ge
-          - tyfza1-2p5g-asic
-          - tyfza1-4ge-asic
-          - pt1500-h10
-          - pt1500-h01
-          - pt1570-h10-cu
-          - pt1570-r10
+      all_devices:
+        description: "☑ 编译全部机型（勾选后忽略下方单机型选择；默认勾选）"
+        required: false
+        default: true
+        type: boolean
+      dev_tyfza1:
+        description: "☐ TYFZA1-2.5G"
+        required: false
+        default: false
+        type: boolean
+      dev_tyfca1_2p5g:
+        description: "☐ TYFCA1-2.5G"
+        required: false
+        default: false
+        type: boolean
+      dev_pt1500_h10:
+        description: "☐ PT1500-H10-2.5G"
+        required: false
+        default: false
+        type: boolean
+      dev_pt1500_h01:
+        description: "☐ PT1500-H01-2.5G"
+        required: false
+        default: false
+        type: boolean
+      dev_pt1570_h10_cu:
+        description: "☐ PT1570-H10-CU-2.5G"
+        required: false
+        default: false
+        type: boolean
+      dev_pt1570_r10:
+        description: "☐ PT1570-R10-4GE"
+        required: false
+        default: false
+        type: boolean
+      dev_tyfza1_4ge:
+        description: "☐ TYFZA1-4GE"
+        required: false
+        default: false
+        type: boolean
+      dev_tyfza1_2p5g_asic:
+        description: "☐ TYFZA1-2.5G-ASIC"
+        required: false
+        default: false
+        type: boolean
+      dev_tyfza1_4ge_asic:
+        description: "☐ TYFZA1-4GE-ASIC"
+        required: false
+        default: false
+        type: boolean
       upstream_ref:
         description: "上游分支/标签（auto=按源码自动选择）"
         required: false
@@ -108,8 +142,17 @@ jobs:
       - name: Resolve matrix
         id: set
         env:
-          SELECTED: ${{ inputs.device || 'all' }}
           SOURCE: ${{ inputs.source || 'lyq1996/rtl9617c-openwrt' }}
+          ALL_DEVICES: ${{ inputs.all_devices }}
+          D_TYFZA1: ${{ inputs.dev_tyfza1 }}
+          D_TYFCA1_2P5G: ${{ inputs.dev_tyfca1_2p5g }}
+          D_PT1500_H10: ${{ inputs.dev_pt1500_h10 }}
+          D_PT1500_H01: ${{ inputs.dev_pt1500_h01 }}
+          D_PT1570_H10_CU: ${{ inputs.dev_pt1570_h10_cu }}
+          D_PT1570_R10: ${{ inputs.dev_pt1570_r10 }}
+          D_TYFZA1_4GE: ${{ inputs.dev_tyfza1_4ge }}
+          D_TYFZA1_2P5G_ASIC: ${{ inputs.dev_tyfza1_2p5g_asic }}
+          D_TYFZA1_4GE_ASIC: ${{ inputs.dev_tyfza1_4ge_asic }}
         run: |
           set -euo pipefail
           ALL='[
@@ -127,8 +170,32 @@ jobs:
             crysister/*) SRC="immortalwrt" ;;
             *) SRC="openwrt" ;;
           esac
+
+          # 勾选框 -> 机型 key 列表。定时触发时 inputs 均为空，[ -z ] 视为全选（保持原调度行为）。
+          if [ -z "$ALL_DEVICES" ] || [ "$ALL_DEVICES" = "true" ]; then
+            SELECTED="all"
+          else
+            KEYS=""
+            [ "$D_TYFZA1" = "true" ]          && KEYS="$KEYS tyfza1"
+            [ "$D_TYFCA1_2P5G" = "true" ]     && KEYS="$KEYS tyfca1-2p5g"
+            [ "$D_PT1500_H10" = "true" ]      && KEYS="$KEYS pt1500-h10"
+            [ "$D_PT1500_H01" = "true" ]      && KEYS="$KEYS pt1500-h01"
+            [ "$D_PT1570_H10_CU" = "true" ]   && KEYS="$KEYS pt1570-h10-cu"
+            [ "$D_PT1570_R10" = "true" ]      && KEYS="$KEYS pt1570-r10"
+            [ "$D_TYFZA1_4GE" = "true" ]      && KEYS="$KEYS tyfza1-4ge"
+            [ "$D_TYFZA1_2P5G_ASIC" = "true" ]&& KEYS="$KEYS tyfza1-2p5g-asic"
+            [ "$D_TYFZA1_4GE_ASIC" = "true" ] && KEYS="$KEYS tyfza1-4ge-asic"
+            SELECTED="${KEYS# }"
+            if [ -z "$SELECTED" ]; then
+              SELECTED="all"
+              echo "::notice::未勾选任何机型，按全部机型编译"
+            fi
+          fi
+          echo "selected devices: $SELECTED"
+
           MATRIX=$(echo "$ALL" | jq -c --arg s "$SRC" --arg d "$SELECTED" \
-            '{include: [.[] | select(($s == "immortalwrt" or .src != "immortalwrt") and ($d == "all" or .key == $d))]}')
+            '{include: [.[] | select(($s == "immortalwrt" or .src != "immortalwrt") and
+              (($d == "all") or (.key as $k | ($d | split(" ")) | index($k) != null)))]}')
           if [ "$(echo "$MATRIX" | jq -r '.include | length')" -eq 0 ]; then
             echo "::error::机型 $SELECTED 不适用于源码 $SOURCE"
             exit 1
