@@ -1,6 +1,5 @@
 name: Build RTL9617C Firmware
 
-# 借鉴 Actions-OpenWrt-AN758X 的编译流程：先在 /workdir 拉取源码，
 # 缓存 host/tool 与 dl，工具链编完立即存缓存，失败聚合并保留日志，
 # 固件按机型滚动发布 Release。
 env:
@@ -31,47 +30,47 @@ on:
         default: true
         type: boolean
       dev_tyfza1:
-        description: "☐ TYFZA1-2.5G"
+        description: "☑ TYFZA1-2.5G"
         required: false
         default: false
         type: boolean
       dev_tyfca1_2p5g:
-        description: "☐ TYFCA1-2.5G"
+        description: "☑ TYFCA1-2.5G"
         required: false
         default: false
         type: boolean
       dev_pt1500_h10:
-        description: "☐ PT1500-H10-2.5G"
+        description: "☑ PT1500-H10-2.5G"
         required: false
         default: false
         type: boolean
       dev_pt1500_h01:
-        description: "☐ PT1500-H01-2.5G"
+        description: "☑ PT1500-H01-2.5G"
         required: false
         default: false
         type: boolean
       dev_pt1570_h10_cu:
-        description: "☐ PT1570-H10-CU-2.5G"
+        description: "☑ PT1570-H10-CU-2.5G"
         required: false
         default: false
         type: boolean
       dev_pt1570_r10:
-        description: "☐ PT1570-R10-4GE"
+        description: "☑ PT1570-R10-4GE"
         required: false
         default: false
         type: boolean
       dev_tyfza1_4ge:
-        description: "☐ TYFZA1-4GE"
+        description: "☑ TYFZA1-4GE"
         required: false
         default: false
         type: boolean
       dev_tyfza1_2p5g_asic:
-        description: "☐ TYFZA1-2.5G-ASIC"
+        description: "☑ TYFZA1-2.5G-ASIC"
         required: false
         default: false
         type: boolean
       dev_tyfza1_4ge_asic:
-        description: "☐ TYFZA1-4GE-ASIC"
+        description: "☑ TYFZA1-4GE-ASIC"
         required: false
         default: false
         type: boolean
