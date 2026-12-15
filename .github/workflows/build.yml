@@ -54,6 +54,11 @@ on:
         required: false
         default: false
         type: boolean
+      dev_pt1570_h10_ct:
+        description: "☑ PT1570-H10-CT-2.5G"
+        required: false
+        default: false
+        type: boolean
       dev_pt1570_r10:
         description: "☑ PT1570-R10-4GE"
         required: false
@@ -148,6 +153,7 @@ jobs:
           D_PT1500_H10: ${{ inputs.dev_pt1500_h10 }}
           D_PT1500_H01: ${{ inputs.dev_pt1500_h01 }}
           D_PT1570_H10_CU: ${{ inputs.dev_pt1570_h10_cu }}
+          D_PT1570_H10_CT: ${{ inputs.dev_pt1570_h10_ct }}
           D_PT1570_R10: ${{ inputs.dev_pt1570_r10 }}
           D_TYFZA1_4GE: ${{ inputs.dev_tyfza1_4ge }}
           D_TYFZA1_2P5G_ASIC: ${{ inputs.dev_tyfza1_2p5g_asic }}
@@ -160,6 +166,7 @@ jobs:
             {"key":"pt1500-h10","profile":"youhua_pt1500_h10_2p5g","name":"PT1500-H10-2.5G","src":"both"},
             {"key":"pt1500-h01","profile":"youhua_pt1500_h01_2p5g","name":"PT1500-H01-2.5G","src":"both"},
             {"key":"pt1570-h10-cu","profile":"youhua_pt1570_h10_cu_2p5g","name":"PT1570-H10-CU-2.5G","src":"both"},
+            {"key":"pt1570-h10-ct","profile":"youhua_pt1570_h10_ct_2p5g","name":"PT1570-H10-CT-2.5G","src":"both"},
             {"key":"pt1570-r10","profile":"youhua_pt1570_r10_4ge","name":"PT1570-R10-4GE","src":"both"},
             {"key":"tyfza1-4ge","profile":"tianyi_tyfza1_4ge","name":"TYFZA1-4GE","src":"both"},
             {"key":"tyfza1-2p5g-asic","profile":"tianyi_tyfza1_2p5g_asic","name":"TYFZA1-2.5G-ASIC","src":"both"},
@@ -180,6 +187,7 @@ jobs:
             [ "$D_PT1500_H10" = "true" ]      && KEYS="$KEYS pt1500-h10"
             [ "$D_PT1500_H01" = "true" ]      && KEYS="$KEYS pt1500-h01"
             [ "$D_PT1570_H10_CU" = "true" ]   && KEYS="$KEYS pt1570-h10-cu"
+            [ "$D_PT1570_H10_CT" = "true" ]   && KEYS="$KEYS pt1570-h10-ct"
             [ "$D_PT1570_R10" = "true" ]      && KEYS="$KEYS pt1570-r10"
             [ "$D_TYFZA1_4GE" = "true" ]      && KEYS="$KEYS tyfza1-4ge"
             [ "$D_TYFZA1_2P5G_ASIC" = "true" ]&& KEYS="$KEYS tyfza1-2p5g-asic"
