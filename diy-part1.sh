@@ -18,6 +18,7 @@ set -u
 
 MODE="${DIY_PLUGINS:-none}"
 PKG_DIR="package/custom"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "=========================================="
 echo "拉取可选插件 (diy-part1.sh): ${MODE}"
 echo "=========================================="
@@ -30,6 +31,29 @@ clone() {
     git clone --depth 1 "$url" "$dir" >/dev/null 2>&1
   fi
 }
+
+# ---- ttyd 修复：libwebsockets 5.1.0 下启动后立即退出 ----
+# 两套源码 feed 锁定的 packages 提交里 ttyd 仍是 1.7.7-r1，搭配 libwebsockets 5.1.0
+# 时会打印 "Listening on port: 7681" 后立即退出（openwrt/packages#31418），
+# LuCI 终端因此提示连接被拒绝。这里按上游修复补丁并提升 PKG_RELEASE；
+# 若后续 feed 已自带修复则跳过。
+TTYD_FIX_PATCH="$SCRIPT_DIR/scripts/ttyd/110-run-libuv-loop-directly.patch"
+if [ -f "$TTYD_FIX_PATCH" ]; then
+  for ttyd_dir in $(find feeds -maxdepth 4 -type d -name ttyd 2>/dev/null); do
+    [ -f "$ttyd_dir/Makefile" ] || continue
+    grep -q '^PKG_NAME:=ttyd$' "$ttyd_dir/Makefile" || continue
+    if [ -f "$ttyd_dir/patches/110-run-libuv-loop-directly.patch" ]; then
+      echo "跳过 ttyd 修复：feed 已自带补丁 ($ttyd_dir)"
+      continue
+    fi
+    grep -q '^PKG_VERSION:=1\.7\.7$' "$ttyd_dir/Makefile" || continue
+    grep -q '^PKG_RELEASE:=1$' "$ttyd_dir/Makefile" || continue
+    mkdir -p "$ttyd_dir/patches"
+    cp "$TTYD_FIX_PATCH" "$ttyd_dir/patches/110-run-libuv-loop-directly.patch"
+    sed -i 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$ttyd_dir/Makefile"
+    echo "✅ ttyd 已打 libwebsockets 5.1 修复补丁 -> $ttyd_dir"
+  done
+fi
 
 # ---- 主题兜底（与 plugins 模式无关，始终执行）----
 # Argon 主题原本来自第三方 kenzok8 feed；lyq1996 上游 2026-12-08 起删除了该 feed，
