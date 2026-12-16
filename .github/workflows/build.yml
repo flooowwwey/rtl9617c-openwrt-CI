@@ -356,8 +356,13 @@ jobs:
           cd "$CACHE_ROOT"
           mkdir -p tmp
           echo 1 > tmp/.build
+          # 每次 job 重新 clone 源码后，源码 mtime 比缓存里的 stamp 新，
+          # 完整 make 会据此判定 tools/toolchain 过期并重编；刷新 stamp 时间以跳过。
+          find staging_dir -path '*/stamp/*' -type f -exec touch {} + 2>/dev/null || true
+          touch staging_dir/.prepared staging_dir/host/.prereq-build tmp/.build 2>/dev/null || true
           echo "工具链缓存来源: ${{ steps.tc-restore.outputs.cache-matched-key }}"
           echo "ccache 缓存来源: ${{ steps.cc-restore.outputs.cache-matched-key }}"
+          echo "已刷新的 stamp 数量: $(find staging_dir -path '*/stamp/*' -type f 2>/dev/null | wc -l)"
 
       - name: Update & install feeds
         run: |
