@@ -6,7 +6,6 @@ Realtek RTL9617C 机型云编译仓库。本仓库只保存编译配置、补丁
   - `lyq1996/rtl9617c-openwrt`，默认分支 `refactor`（OpenWrt）
   - `crysister/rtl9617c-immortalwrt`，默认分支 `master`（ImmortalWrt）
 - 目标平台：`rtl9617c / generic`，内核 `6.18`
-- 编译流程参考：<https://github.com/qwe-qaq/Actions-OpenWrt-AN758X/tree/main/.github/workflows>
 
 ## 支持机型
 
@@ -41,7 +40,14 @@ scripts/ttyd/                 # ttyd 1.7.7 + libwebsockets 5.1 修复补丁（di
 scripts/build.sh              # 本地一键编译
 scripts/prepare-config.sh     # 生成 .config + 应用补丁 + 复制 files/
 scripts/defconfig.sh          # 唯一一次 defconfig，并校验目标/机型
+scripts/cache-stamps.sh       # 缓存恢复后刷新 stamp / 冻结 host 戳 / 工具链指纹（prepare / freeze / fingerprint / status）
+scripts/cache-roll.jq         # 缓存族分组规则（rollover 只保留最新一代）
 ```
+
+### 工具链缓存判定
+
+- `tools/toolchain` 是否重编由「工具链指纹」决定，而非 commit 是否精确命中：编译后把构建输入（`Makefile`、`rules.mk`、`include/version.mk` 等 version/toolchain 文件）的 sha256 写入随缓存走的 `staging_dir/host/.toolchain-fingerprint`。前缀回退命中旧缓存时，只要指纹一致就保留 compile 戳、跳过重编；只有指纹变化（上游真改了工具链）才重编，并用当前 commit 精确 key 重新保存。
+- 保留 `CACHE_EXACT` 仅作旧缓存（无指纹文件）的回退判断。`cache-keepalive.yml` 防 7 天回收，`cache-clean.yml` 做旧代轮换。
 
 ## 修改配置
 
@@ -53,11 +59,7 @@ scripts/defconfig.sh          # 唯一一次 defconfig，并校验目标/机型
 
 `diy-part1.sh` / `diy-part2.sh` ：
 
-- `diy-part1.sh`：`plugins=common` 拉 passwall / smartdns / mosdns / taskplan / nikki / fluent；`all` 拉全部 13 个插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。 另外会为 feed 中的 `ttyd 1.7.7-r1` 自动补上 libwebsockets 5.1 启动即退出的修复补丁（对应上游 `openwrt/packages#31418`），否则 LuCI「终端」会显示连接被拒绝。
+- `diy-part1.sh`：`plugins=common` 拉 passwall / smartdns / mosdns / taskplan / nikki / fluent；`all` 拉全部 13 个插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。
 - **拉了包不等于会编译**：还要在 `configs/common.config` 里取消对应 `CONFIG_PACKAGE_xxx=y` 的注释。
-- `diy-part2.sh`：默认时区 `CST-8 / Asia/Shanghai`（含升级保留配置的 uci-defaults）、**主机名按机型名生成**（`PROFILE` 去掉 4GE/2P5G/CU/CT/ASIC 后缀，如 `PT1570-H10`、`PT1500-H01`、`TYFZA1`）、LuCI 默认语言 zh_cn 与主题兜底（有 Argon 用 Argon，无 Argon 用 Fluent；保留配置升级后若旧主题已卸载会自动回退并清理残留主题项）、WiFi 首次开机默认启用（OpenWrt 源 `disabled` 补丁）、**固件版本只追加构建时间**（不带作者）。**5G WiFi 设置（国家码 / 信道 / 频宽）完全沿用上游源码默认值，不做覆盖。** 面板 LED、机身按钮（reset / rfkill / lights_toggle / WPS）与 WiFi 灯联动全部沿用上游 DTS、`rc.button` / `rc.wps` 和 `rtl9617c-pon-control` 的 `pon-leds.uc`，本仓库不再覆盖。
-- **存储与网络共享**：7 个带 USB 的机型已启用 `block-mount` + `blockd`（热插拔自动挂载）以及 ext4 / vfat / exFAT / NTFS3 文件系统；`common.config` 启用 `luci-app-samba4`（自动带入 `samba4-server` 等依赖），所有机型可在 LuCI 使用「系统 → 挂载点」与「网络共享」。
-- **上游新插件**：`common.config` 已启用 toys feed 的 `luci-app-rtl9617c-client-stats`（DHCP 租约页 IPv6/速率/流量列）与 packages feed 的 `luci-app-rtl9617c-multiwan`（v2.4.0-r2，统一多 WAN / 端口 VLAN 绑定 / 策略路由）。
-- **nikki 与 multiwan 可共存**（v2.4 官方支持）：multiwan 默认开启 `proxy_compat`，其 ctmark 只用 `[23:16]`（`0x00ff0000`），透明代理的 fwmark 用 `[15:0]`（`0x0000ffff`），标记位不重叠；并自动放行 `mihomo*`/`tun*`/`utun` 等代理网卡与带代理标记流量，跳过多 WAN 策略路由。两者可同时编译启用，无需二选一。
-- **LuCI 首页温度 / 频率**：CPU 温度行由 toys feed 的 `luci-app-rtl9617c-status-temp` 挂件提供（已在 `common.config` 启用）；`files/` 覆盖层保留 PON 温度行（标签 `PON 温度`），型号直接取上游 DTS `model`、主机名取 UCI `hostname`，型号后追加 `(网口类别 , 频率 , CPU 占用)`，不再维护静态机型映射表。数据来自 `luci-app-rtl9617c-pon` 提供的 ubus 对象，前端源自 `xcc360/PT1570-R10-Actions`；不额外覆盖 ucode，避免影响「系统 → CPU 频率」调频面板。数据不可用时降级显示 `—`。
+- `diy-part2.sh`：默认时区 `CST-8 / Asia/Shanghai`（含升级保留配置的 uci-defaults）、**主机名按机型名生成**（`PROFILE` 去掉 4GE/2P5G/CU/CT/ASIC 后缀，如 `PT1570-H10`、`PT1500-H01`、`TYFZA1`）、LuCI 默认语言 zh_cn等。
 - 需要额外开机文件可在本仓库创建 `files/`，`prepare-config.sh` 会复制到上游源码根目录。
