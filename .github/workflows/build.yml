@@ -301,31 +301,45 @@ jobs:
 
       - name: Compute cache keys
         id: cache-key
+        env:
+          MATRIX_KEY: ${{ matrix.key }}
         run: |
           set -euo pipefail
           cd "$CACHE_ROOT"
           SAFE_REF=$(printf '%s' "$UPSTREAM_REF" | tr -c 'A-Za-z0-9._-' '-')
           COMMIT=$(git rev-parse --short HEAD)
-          KEY="rtl9617c-${SOURCE_SLUG}-${SAFE_REF}-${COMMIT}"
-          echo "key=${KEY}" >> "$GITHUB_OUTPUT"
-          echo "restore=rtl9617c-${SOURCE_SLUG}-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
+          TC_KEY="rtl9617c-tc-${SOURCE_SLUG}-${SAFE_REF}-${COMMIT}"
+          CC_KEY="rtl9617c-cc-${SOURCE_SLUG}-${SAFE_REF}.${MATRIX_KEY}"
+          echo "tc-key=${TC_KEY}" >> "$GITHUB_OUTPUT"
+          echo "tc-restore=rtl9617c-tc-${SOURCE_SLUG}-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
+          echo "cc-key=${CC_KEY}" >> "$GITHUB_OUTPUT"
           echo "dl-key=rtl9617c-${SOURCE_SLUG}-dl-${SAFE_REF}-$(date +%Y%W)" >> "$GITHUB_OUTPUT"
           echo "dl-restore=rtl9617c-${SOURCE_SLUG}-dl-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
           echo "safe_ref=${SAFE_REF}" >> "$GITHUB_OUTPUT"
           echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
-          echo "缓存键: ${KEY}"
+          echo "工具链缓存键: ${TC_KEY}"
+          echo "ccache 缓存前缀: ${CC_KEY}"
 
-      - name: Restore build cache
-        id: cache-restore
+      - name: Restore toolchain cache
+        id: tc-restore
         if: ${{ env.IGNORE_CACHE != 'true' }}
         uses: actions/cache/restore@v5
         with:
-          key: ${{ steps.cache-key.outputs.key }}
-          restore-keys: ${{ steps.cache-key.outputs.restore }}
+          key: ${{ steps.cache-key.outputs.tc-key }}
+          restore-keys: ${{ steps.cache-key.outputs.tc-restore }}
           path: |
-            ${{ env.CACHE_ROOT }}/.ccache
             ${{ env.CACHE_ROOT }}/staging_dir/host*
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
+
+      - name: Restore ccache
+        id: cc-restore
+        if: ${{ env.IGNORE_CACHE != 'true' }}
+        uses: actions/cache/restore@v5
+        with:
+          # 每次运行使用唯一主键，靠 restore-keys 按机型匹配最近一次 ccache
+          key: ${{ steps.cache-key.outputs.cc-key }}.${{ github.run_id }}.${{ github.run_attempt }}
+          restore-keys: ${{ steps.cache-key.outputs.cc-key }}.
+          path: ${{ env.CACHE_ROOT }}/.ccache
 
       - name: Restore dl cache
         id: dl-restore
@@ -337,12 +351,13 @@ jobs:
           path: ${{ env.CACHE_ROOT }}/dl
 
       - name: Prepare restored cache
-        if: ${{ steps.cache-restore.outputs.cache-matched-key != '' }}
+        if: ${{ steps.tc-restore.outputs.cache-matched-key != '' || steps.cc-restore.outputs.cache-matched-key != '' }}
         run: |
           cd "$CACHE_ROOT"
           mkdir -p tmp
           echo 1 > tmp/.build
-          echo "缓存来源: ${{ steps.cache-restore.outputs.cache-matched-key }}"
+          echo "工具链缓存来源: ${{ steps.tc-restore.outputs.cache-matched-key }}"
+          echo "ccache 缓存来源: ${{ steps.cc-restore.outputs.cache-matched-key }}"
 
       - name: Update & install feeds
         run: |
@@ -377,7 +392,7 @@ jobs:
 
       - name: Download toolchain sources
         if: >-
-          ${{ env.IGNORE_CACHE == 'true' || steps.cache-restore.outputs.cache-matched-key == '' }}
+          ${{ env.IGNORE_CACHE == 'true' || steps.tc-restore.outputs.cache-hit != 'true' }}
         run: |
           cd "$CACHE_ROOT"
           for i in 1 2 3; do
@@ -394,22 +409,21 @@ jobs:
       - name: Build tools & toolchain
         id: toolchain
         if: >-
-          ${{ env.IGNORE_CACHE == 'true' || steps.cache-restore.outputs.cache-matched-key == '' }}
+          ${{ env.IGNORE_CACHE == 'true' || steps.tc-restore.outputs.cache-hit != 'true' }}
         run: |
           cd "$CACHE_ROOT"
           make tools/install -j"$(nproc)" || make tools/install -j1 V=s
           make toolchain/install -j"$(nproc)" || make toolchain/install -j1 V=s
           mkdir -p tmp && echo 1 > tmp/.build
 
-      - name: Save build cache (right after toolchain)
+      - name: Save toolchain cache
         if: >-
-          ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.cache-restore.outputs.cache-hit != 'true' }}
+          ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.tc-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         continue-on-error: true
         with:
-          key: ${{ steps.cache-key.outputs.key }}-early
+          key: ${{ steps.cache-key.outputs.tc-key }}
           path: |
-            ${{ env.CACHE_ROOT }}/.ccache
             ${{ env.CACHE_ROOT }}/staging_dir/host*
             ${{ env.CACHE_ROOT }}/staging_dir/tool*
 
@@ -491,24 +505,21 @@ jobs:
           echo "FILE_DATE=_$(date '+%Y%m%d%H%M')" >> "$GITHUB_ENV"
 
       - name: Upload build logs on failure
-        if: failure()
+        if: ${{ always() && !success() }}
         uses: actions/upload-artifact@v6
         with:
           name: build-logs-${{ matrix.key }}-${{ github.run_id }}
           path: build-logs/
           if-no-files-found: ignore
 
-      - name: Save build cache
+      - name: Save ccache
         if: >-
-          ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.cache-restore.outputs.cache-hit != 'true' }}
+          ${{ !cancelled() && (steps.compile.outcome == 'success' || steps.compile.outcome == 'failure') }}
         uses: actions/cache/save@v5
         continue-on-error: true
         with:
-          key: ${{ steps.cache-key.outputs.key }}-final
-          path: |
-            ${{ env.CACHE_ROOT }}/.ccache
-            ${{ env.CACHE_ROOT }}/staging_dir/host*
-            ${{ env.CACHE_ROOT }}/staging_dir/tool*
+          key: ${{ steps.cache-key.outputs.cc-key }}.${{ github.run_id }}.${{ github.run_attempt }}
+          path: ${{ env.CACHE_ROOT }}/.ccache
 
       - name: Organize firmware
         id: organize
