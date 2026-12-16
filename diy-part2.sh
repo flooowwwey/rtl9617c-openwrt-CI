@@ -107,7 +107,10 @@ echo "✅ uci-defaults LuCI 默认语言 -> zh_cn"
 # 1c. 默认主题兜底：优先 Argon；若源码树/feeds 没有 Argon（lyq1996 上游已删
 #     kenzok8 feed），diy-part1.sh 会拉入 Fluent，这里就把 Fluent 设为默认。
 #     fluent-config 设置页内置在 luci-theme-fluent 主包内，无需单独包。
-#     只处理首次开机仍为空 / bootstrap 的 mediaurlbase，不覆盖用户手动选过的主题。
+#     处理三种情况（不覆盖用户手动选过的有效主题）：
+#       - 首次开机 mediaurlbase 为空 / bootstrap -> 设为默认主题
+#       - 保留配置升级后旧主题（如旧版固件的 Argon）已不在固件中 -> 回退默认主题
+#       - 清理 /etc/config/luci 中指向已卸载主题的 luci.themes.* 残留条目
 if find feeds package -maxdepth 6 -type d -name "luci-theme-argon" 2>/dev/null | grep -q .; then
   DEF_THEME_NAME='Argon'
   DEF_THEME_BASE='/luci-static/argon'
@@ -115,18 +118,44 @@ else
   DEF_THEME_NAME='Fluent'
   DEF_THEME_BASE='/luci-static/fluent'
 fi
-cat > files/etc/uci-defaults/97-luci-theme-default <<EOF
+cat > files/etc/uci-defaults/97-luci-theme-default <<'EOF'
 #!/bin/sh
-cur="\$(uci -q get luci.main.mediaurlbase 2>/dev/null)"
-case "\$cur" in
+# 默认主题兜底 / 失效主题回退（由 diy-part2.sh 按固件实际主题生成）
+cur="$(uci -q get luci.main.mediaurlbase 2>/dev/null || true)"
+changed=0
+need_default=0
+case "$cur" in
   ''|'/luci-static/bootstrap'|'/luci-static/bootstrap-dark')
-    uci -q set luci.themes.${DEF_THEME_NAME}=${DEF_THEME_BASE}
-    uci -q set luci.main.mediaurlbase=${DEF_THEME_BASE}
-    uci -q commit luci
-    ;;
+    need_default=1 ;;
+  /luci-static/*)
+    d="${cur#/luci-static/}"
+    [ -d "/www/luci-static/${d%%/*}" ] || need_default=1 ;;
+  *)
+    need_default=1 ;;
 esac
+
+# 清理已卸载主题的残留注册项（保留配置升级后仍会留在 /etc/config/luci）
+for name in $(uci -q show luci.themes 2>/dev/null | sed -n 's/^luci\.themes\.\([^=]*\)=.*/\1/p'); do
+  base="$(uci -q get "luci.themes.$name" 2>/dev/null || true)"
+  case "$base" in
+    /luci-static/*)
+      d="${base#/luci-static/}"
+      if [ ! -d "/www/luci-static/${d%%/*}" ]; then
+        uci -q delete "luci.themes.$name"
+        changed=1
+      fi ;;
+  esac
+done
+
+if [ "$need_default" = 1 ]; then
+  uci -q set luci.themes.__DEF_THEME_NAME__=__DEF_THEME_BASE__
+  uci -q set luci.main.mediaurlbase=__DEF_THEME_BASE__
+  changed=1
+fi
+[ "$changed" = 1 ] && uci -q commit luci
 exit 0
 EOF
+sed -i "s|__DEF_THEME_NAME__|${DEF_THEME_NAME}|g; s|__DEF_THEME_BASE__|${DEF_THEME_BASE}|g" files/etc/uci-defaults/97-luci-theme-default
 chmod +x files/etc/uci-defaults/97-luci-theme-default
 echo "✅ uci-defaults 默认主题兜底 -> $DEF_THEME_NAME ($DEF_THEME_BASE)"
 
