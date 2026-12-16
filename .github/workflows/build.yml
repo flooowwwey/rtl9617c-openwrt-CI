@@ -567,7 +567,7 @@ jobs:
             echo "| 上游 | ${REPO_URL} |"
             echo "| 分支 | \`${UPSTREAM_REF}\` |"
             echo "| 提交 | \`${{ steps.cache-key.outputs.commit }}\` |"
-            echo "| 编译时间 | ${FW_TS:-$(date '+%Y-%m-%d %H:%M:%S')} (UTC+8) |"
+            echo "| 编译时间 | ${FW_TS:-$(date '+%Y-%m-%d %H:%M:%S')} (Asia/Shanghai) |"
             echo ""
             echo "### 固件文件校验"
             echo '```'
