@@ -527,12 +527,12 @@ jobs:
           NOW=$(date '+%Y-%m-%d %H:%M:%S')
           DATE_PART=${NOW%% *}
           TIME_PART=${NOW#* }
-          TS="${DATE_PART}_${TIME_PART//:/}(Shanghai)"
+          TS="${DATE_PART}_${TIME_PART//:/}"
           echo "FW_TS=${TS}" >> "$GITHUB_ENV"
           for f in *.itb; do
             [ -f "$f" ] || continue
             case "$f" in
-              *[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_*Shanghai*) continue ;;
+              *[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9].itb) continue ;;
             esac
             mv -f -- "$f" "${f%.itb}-${TS}.itb"
             echo "  $f -> ${f%.itb}-${TS}.itb"
@@ -567,7 +567,7 @@ jobs:
             echo "| 上游 | ${REPO_URL} |"
             echo "| 分支 | \`${UPSTREAM_REF}\` |"
             echo "| 提交 | \`${{ steps.cache-key.outputs.commit }}\` |"
-            echo "| 编译时间 | ${FW_TS:-$(date '+%Y-%m-%d %H:%M:%S')} (Asia/Shanghai) |"
+            echo "| 编译时间 | ${FW_TS:-$(date '+%Y-%m-%d %H:%M:%S')} (UTC+8) |"
             echo ""
             echo "### 固件文件校验"
             echo '```'
