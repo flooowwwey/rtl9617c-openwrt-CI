@@ -136,6 +136,19 @@ done <<EOF
 $PLUGINS
 EOF
 
+# lucky 编译链：前端 LUCI_DEPENDS:=+lucky，后端 lucky 同仓库同版本，需一并拷入
+case " $ENABLED " in
+  *" luci-app-lucky "*)
+    tmp="$(mktemp -d)/lucky"
+    if clone https://github.com/sirpdboy/luci-app-lucky "$tmp" main \
+       && [ -f "$tmp/lucky/Makefile" ] \
+       && ! find -L package -maxdepth 5 -type d -name lucky 2>/dev/null | grep -q .; then
+      cp -r "$tmp/lucky" "$PKG_DIR/lucky"
+      echo "✅ lucky 后端 -> $PKG_DIR/lucky"
+    fi
+    ;;
+esac
+
 # watchdog 是 monorepo：前端依赖 watchdog 本体，两个包都要拷
 case " $ENABLED " in
   *" luci-app-watchdog "*)
