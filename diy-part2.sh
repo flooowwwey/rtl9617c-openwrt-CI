@@ -5,11 +5,11 @@
 #   1a) 主机名 = 机型名（去掉 4GE / 2P5G / CU / CT 后缀）
 #   2) 固件版本只追加构建时间
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
-#   5) PT1570 R10/H10-CU 与 TYFCA1 的 WiFi 面板灯 trigger 兜底（2c 段）
-#   6) WiFi 首次开机默认启用（编译期补丁，2bis 段）
+#   5) WiFi 首次开机默认启用（编译期补丁，2bis 段）
 #
-# 注：H10-CU 按钮已由上游 DTS 原生改为 KEY_RFKILL / KEY_LIGHTS_TOGGLE，
-#     并自带 rc.button/rfkill + lights_toggle（含防抖），不再需要覆盖脚本。
+# 注：面板 LED（PON/WiFi/USB/FXS）、机身按钮（reset/rfkill/lights_toggle/WPS）
+#     均由上游 DTS + base-files（rc.button、rc.wps）+ rtl9617c-pon-control 的
+#     pon-leds.uc 管理，本仓库不再覆盖。
 #
 # 运行目录：上游源码根目录；时机：.config 已写入、make defconfig 之前。
 # 写入 .config 的 CONFIG_PACKAGE_* 会由随后的 defconfig 展开。
@@ -156,78 +156,6 @@ if [ -f "$DETECT_UC" ]; then
 else
   echo "::warning::未找到 $DETECT_UC，跳过编译期 WiFi 启用补丁"
 fi
-
-# 2c. WiFi 面板灯 trigger 兜底（PT1570 R10/H10-CU 与 TYFCA1）。
-#     DTS 的 leds 子节点已由 prepare-config.sh 补入，内核注册灯时按
-#     default-trigger 绑定。这里只兜底：若 sysfs 节点已注册但 trigger 仍是
-#     none（保留配置升级、或 LED 服务在 rtw89 probe 前 reload），直接写 sysfs
-#     补绑。不写 uci、不 reload led，避免覆盖用户个性化 LED 配置。
-case "${PROFILE:-}" in
-  youhua_pt1570_r10_4ge|youhua_pt1570_h10_cu_2p5g|tianyi_tyfca1_2p5g)
-    mkdir -p files/etc/init.d
-    rm -f files/etc/init.d/pt1570-wifi-leds
-    cat > files/etc/init.d/rtl9617c-wifi-leds <<'WLEOF'
-#!/bin/sh /etc/rc.common
-# SPDX-License-Identifier: GPL-2.0-only
-# PT1570-R10 / PT1570-H10-CU / TYFCA1 WiFi 面板灯 trigger 兜底绑定。
-# 实测映射（iw dev）：phy0 = 2.4G (Youku)，phy1 = 5G (Youku_5G)。
-
-START=96
-USE_PROCD=1
-
-EXTRA_COMMANDS="apply"
-EXTRA_HELP="	apply	Bind WiFi LEDs to radio triggers (waits for rtw89 probe)"
-
-start_service() {
-	procd_open_instance
-	procd_set_param command "$0" apply
-	procd_set_param oneshot
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
-}
-
-apply() {
-	local i=0 d cur name trg
-	local bn=""
-
-	[ -x /usr/bin/board_name ] && bn=$(board_name 2>/dev/null)
-	[ -z "$bn" ] && bn=$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)
-	case "$bn" in
-		*youhua,pt1570-r10*|*youhua,pt1570-h10-cu*|*tianyi,tyfca1-2p5g*) : ;;
-		*) exit 0 ;;
-	esac
-
-	# 等 rtw89 AP LED 注册（PCIe probe + AP firmware 加载，boot 后数秒）
-	while [ "$i" -lt 45 ]; do
-		[ -f /sys/class/leds/LED_WLAN_5G/trigger ] && \
-		[ -f /sys/class/leds/LED_WLAN_2G/trigger ] && break
-		i=$((i + 1))
-		sleep 1
-	done
-
-	for pair in "LED_WLAN_5G phy1radio" "LED_WLAN_2G phy0radio"; do
-		set -- $pair
-		name="$1"; trg="$2"
-		d="/sys/class/leds/$name/trigger"
-		[ -f "$d" ] || { logger -t rtl9617c-wifi-leds "$name sysfs not found; skip"; continue; }
-		cur=$(cat "$d" 2>/dev/null)
-		case "$cur" in
-			*"[$trg]"*) continue ;;
-		esac
-		if echo "$trg" > "$d" 2>/dev/null; then
-			logger -t rtl9617c-wifi-leds "bound $name -> $trg"
-		else
-			logger -t rtl9617c-wifi-leds "failed to bind $name -> $trg (trigger unavailable?)"
-		fi
-	done
-	exit 0
-}
-WLEOF
-    chmod +x files/etc/init.d/rtl9617c-wifi-leds
-    echo "✅ rtl9617c-wifi-leds trigger 兜底脚本已注入 ($PROFILE)"
-    ;;
-esac
 
 # 3. 固件版本信息：只追加构建时间（不带作者）
 [ -z "$FW_BUILD_TIME" ] && FW_BUILD_TIME="$(TZ="${TZ:-Asia/Shanghai}" date '+%m-%d')"
