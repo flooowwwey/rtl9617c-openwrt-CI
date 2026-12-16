@@ -19,7 +19,7 @@ on:
           - all
           - runs
       prefix:
-        description: 'mode=prefix 时要删的前缀（如 rtl9617c-cc-openwrt-refactor.tyfza1）'
+        description: 'mode=prefix 时要删的前缀（如 rtl9617c-cc-openwrt-refactor.）'
         required: false
         default: ''
       workflow:

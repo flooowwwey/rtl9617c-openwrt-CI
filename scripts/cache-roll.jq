@@ -3,7 +3,7 @@
 #
 # 本仓库缓存族划分：
 #   rtl9617c-tc-<source>-<ref>-<commit>                 -> 去掉末尾短提交号
-#   rtl9617c-cc-<source>-<ref>.<matrix>.<run>.<attempt> -> 去掉末尾 run/attempt
+#   rtl9617c-cc-<source>-<ref>.<run>.<attempt>          -> 去掉末尾 run/attempt
 #   rtl9617c-<source>-dl-<ref>-<YYWW>                   -> 去掉末尾周号
 # 其余 key 按原样分组。
 def family:

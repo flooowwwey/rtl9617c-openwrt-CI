@@ -301,15 +301,15 @@ jobs:
 
       - name: Compute cache keys
         id: cache-key
-        env:
-          MATRIX_KEY: ${{ matrix.key }}
         run: |
           set -euo pipefail
           cd "$CACHE_ROOT"
           SAFE_REF=$(printf '%s' "$UPSTREAM_REF" | tr -c 'A-Za-z0-9._-' '-')
           COMMIT=$(git rev-parse --short HEAD)
           TC_KEY="rtl9617c-tc-${SOURCE_SLUG}-${SAFE_REF}-${COMMIT}"
-          CC_KEY="rtl9617c-cc-${SOURCE_SLUG}-${SAFE_REF}.${MATRIX_KEY}"
+          # ccache 按源码+分支共享，不按机型拆分；不同机型共用同一份缓存，
+          # 每次运行仍用 run_id.attempt 生成唯一保存 key。
+          CC_KEY="rtl9617c-cc-${SOURCE_SLUG}-${SAFE_REF}"
           echo "tc-key=${TC_KEY}" >> "$GITHUB_OUTPUT"
           echo "tc-restore=rtl9617c-tc-${SOURCE_SLUG}-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
           echo "cc-key=${CC_KEY}" >> "$GITHUB_OUTPUT"
