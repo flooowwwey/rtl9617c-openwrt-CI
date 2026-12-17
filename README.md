@@ -28,9 +28,11 @@ Realtek RTL9617C 机型云编译仓库。本仓库只保存编译配置、补丁
 
 ```
 .github/workflows/build.yml   # 云编译工作流
-configs/common.config         # 通用配置（含可选插件开关示例）
+configs/common.config         # 始终层：基础包 + xxstyle 主题 + RTL9617C 专用包（所有模式共用）
+configs/plugins-common.config # common 层：upnp / kms / samba / ttyd / wol
+configs/plugins-all.config    # all 层：passwall2 / nikki / ddns-go / pbr / lumen / easytier / openclash 等
 configs/<profile>.config      # 每个机型的 Target Profile 配置
-diy-part1.sh                  # 拉取可选插件到 package/custom
+diy-part1.sh                  # 按模式拉取外部插件到 package/custom
 diy-part2.sh                  # 时区 / 主机名 / 固件版本 / LuCI 语言主题 / WiFi 首次开机启用
 files/                        # 自定义覆盖层，prepare-config.sh 复制到源码根
   www/luci-static/resources/view/status/include/10_system.js
@@ -51,7 +53,7 @@ scripts/cache-roll.jq         # 缓存族分组规则（rollover 只保留最新
 
 ## 修改配置
 
-- 增加软件包：编辑 `configs/common.config` 或对应机型的 `configs/<profile>.config`。
+- 增加软件包：始终编译的放 `configs/common.config`；只在某档插件模式编译的放 `configs/plugins-common.config` 或 `configs/plugins-all.config`；机型专属的放 `configs/<profile>.config`。
 - 新增机型：在上游 `target/linux/rtl9617c/image/Makefile` 确认 Profile 名，新建同名 `.config`，并在 `build.yml` 矩阵中加入一项。
 - 补丁：按上游相对路径放到 `patches/`，例如 `patches/target/linux/rtl9617c/patches-6.18/`。
 
@@ -59,12 +61,20 @@ scripts/cache-roll.jq         # 缓存族分组规则（rollover 只保留最新
 
 `diy-part1.sh` / `diy-part2.sh` ：
 
-- `diy-part1.sh`：
-  - **始终注入**（与 plugins 开关无关）：XxStyle 主题 4 件套（`xxosdev/luci-theme-xxstyle`，v1.3.1）与 `luci-app-lumen`（`xxosdev/luci-app-lumen`），来自别人 PT1570 固件同款生态。
-  - `plugins=common` 拉 smartdns / mosdns / taskplan / nikki；`all` 拉全部可选插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。
-- **PassWall2**：由 `build.yml` 的 feeds 步骤添加 `passwall_packages` + `passwall2` 两个 feed 提供（替代原 passwall v1），核心包 xray-core / sing-box / geoview 等自动带入。
+### 插件档位（Run workflow 的 `plugins` 输入）
+
+`plugins` 决定**拉包与编译**两件事，`prepare-config.sh` 按档位叠加 config，`diy-part1.sh` 按档位拉外部包：
+
+| 档位 | 编译内容 | 外部拉包 |
+|---|---|---|
+| `none`（默认） | 始终层：基础包 + XxStyle 主题 4 件套 + filemanager / package-manager / IPTV + RTL9617C 专用包（pon / multiwan / qos-v2 / pe / client-stats 等） | 只拉 XxStyle 主题套件，不拉任何可选插件 |
+| `common` | 始终层 **+ upnp / kms(vlmcsd) / samba / ttyd / wol** | 额外拉 kms(vlmcsd) 前后端（lyq 源缺）；upnp/samba/ttyd/wol 均为上游 feed 自带，无需拉 |
+| `all` | common 层 **+ passwall2 / nikki / openclash / easytier / ddns-go / pbr / lumen / mosdns / smartdns / tailscale / openlist2 / lucky / owq-wol / watchdog / taskplan** | 上表全部外部插件，拉取失败只告警不中断编译 |
+
+- **XxStyle 主题始终注入**：三档都编译（`xxosdev/luci-theme-xxstyle` v1.3.1 + 仪表盘 / data / stun 4 件套），默认主题由 `diy-part2.sh` 切换；别人 PT1570 固件同款生态。
+- **PassWall2**：由 `build.yml` 的 feeds 步骤添加 `passwall_packages` + `passwall2` 两个 feed 提供（替代原 passwall v1），核心包 xray-core / sing-box / geoview 等自动带入；仅 `all` 档编译。
 - **代理插件运行时二选一**：PassWall2 与 Nikki 都是透明代理，均会接管 nftables 转发/DNS，**同时编译进固件没问题，但运行时只启用其中一个**（别人 PT1570 固件只装了 PassWall2）。两者与 multiwan 都可共存（multiwan 默认 `proxy_compat=1`）。
-- **标准 feed 插件**（两套上游 luci feed 自带，直接在 common.config 勾选）：ddns-go / filemanager / package-manager / pbr / upnp / vlmcsd；IPTV（`luci-app-rtl9617c-iptv-v2`）由 rtl9617c feed 的 submodule 自动带入。
-- **拉了包不等于会编译**：还要在 `configs/common.config` 里取消对应 `CONFIG_PACKAGE_xxx=y` 的注释（上面列出的已默认勾选）。
+- **标准 feed 插件**：upnp / samba / ttyd / wol / ddns-go / pbr 等由两套上游 luci feed 自带，defconfig 自动展开依赖；IPTV（`luci-app-rtl9617c-iptv-v2`）由 rtl9617c feed 的 submodule 自动带入。
+- 也可给 `plugins` 填空格分隔的包名走自定义拉包（如 `luci-app-tailscale`），此时只拉包、编译项需自行加入对应 config 文件。
 - `diy-part2.sh`：默认时区 `CST-8 / Asia/Shanghai`（含升级保留配置的 uci-defaults）、**主机名按机型名生成**（`PROFILE` 去掉 4GE/2P5G/CU/CT/ASIC 后缀，如 `PT1570-H10`、`PT1500-H01`、`TYFZA1`）、LuCI 默认语言 zh_cn、**默认主题 XxStyle**（旧的 Fluent 兜底已移除）等。
 - 需要额外开机文件可在本仓库创建 `files/`，`prepare-config.sh` 会复制到上游源码根目录。

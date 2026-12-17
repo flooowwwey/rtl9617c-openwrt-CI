@@ -4,9 +4,9 @@
 # 运行目录：上游源码根目录；时机：feeds install 之后、加载 .config / defconfig 之前
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
-#   none   —— 不拉任何可选插件（默认）；xxstyle 主题套件 + lumen 始终注入
-#   common —— smartdns / mosdns / taskplan / nikki
-#   all    —— 下表全部插件
+#   none   —— 不拉任何可选插件（默认）；仅 xxstyle 主题套件始终注入
+#   common —— kms(vlmcsd) 外部包（配合 plugins-common.config 编译 upnp/kms/samba/ttyd/wol）
+#   all    —— 下表全部外部插件 + kms / ddns-go / lumen
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
 #
 # ⚠ 拉进 package/custom 只是让包可被索引；还需要把
@@ -82,43 +82,51 @@ else
   echo "XxStyle 4 件套已齐全，跳过拉取"
 fi
 
-# ddns-go（xxosdev 的 monorepo，含前端 luci-app-ddns-go + 后端 ddns-go；
-# lyq 源的 openwrt feed 不带这两个包，需外部注入；immortalwrt 源自带会跳过）
-if ! pkg_present luci-app-ddns-go || ! pkg_present ddns-go; then
-  ddtmp="$(mktemp -d)/ddnsgo"
-  if clone "https://github.com/xxosdev/luci-app-ddns-go" "$ddtmp" "main"; then
-    copy_pkg "$ddtmp/luci-app-ddns-go" luci-app-ddns-go
-    copy_pkg "$ddtmp/ddns-go" ddns-go
-  else
-    echo "::warning::ddns-go 拉取失败，跳过"
-  fi
-fi
-
-# lumen（LED 屏/灯效控制，xxosdev/luci-app-lumen，单包）
-if ! pkg_present luci-app-lumen; then
-  lmtmp="$(mktemp -d)/lumen"
-  if clone "https://github.com/xxosdev/luci-app-lumen" "$lmtmp" "main"; then
-    copy_pkg "$lmtmp" luci-app-lumen
-  else
-    echo "::warning::luci-app-lumen 拉取失败，跳过"
-  fi
-fi
-
-# vlmcsd（KMS 激活服务；lyq 源的 openwrt feed 不带，从 immortalwrt 官方源补齐）
-# 前端 applications/luci-app-vlmcsd + 后端 net/vlmcsd，用 sparse clone 只取这两处。
-if ! pkg_present luci-app-vlmcsd || ! pkg_present vlmcsd; then
-  vltmp="$(mktemp -d)/vlmcsd"
-  if clone "https://github.com/immortalwrt/luci" "$vltmp/luci" "master"; then
-    copy_pkg "$vltmp/luci/applications/luci-app-vlmcsd" luci-app-vlmcsd
-  fi
-  if clone "https://github.com/immortalwrt/packages" "$vltmp/pkgs" "master"; then
-    copy_pkg "$vltmp/pkgs/net/vlmcsd" vlmcsd
-  fi
-fi
-
+# none：不拉任何可选外部包（xxstyle 主题套件始终注入，已在上面完成）
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
-  echo "未启用可选插件（xxstyle 主题套件 + lumen 已注入）"
+  echo "none 模式：仅注入 xxstyle 主题套件，不拉任何可选插件"
   exit 0
+fi
+
+# ---- KMS（vlmcsd）—— common 与 all 模式注入 ----
+# lyq 源的 openwrt feed 不带，从 immortalwrt 官方源补齐前后端。
+case "$MODE" in
+  common|all)
+    if ! pkg_present luci-app-vlmcsd || ! pkg_present vlmcsd; then
+      vltmp="$(mktemp -d)/vlmcsd"
+      if clone "https://github.com/immortalwrt/luci" "$vltmp/luci" "master"; then
+        copy_pkg "$vltmp/luci/applications/luci-app-vlmcsd" luci-app-vlmcsd
+      fi
+      if clone "https://github.com/immortalwrt/packages" "$vltmp/pkgs" "master"; then
+        copy_pkg "$vltmp/pkgs/net/vlmcsd" vlmcsd
+      fi
+    fi
+    ;;
+esac
+
+# ---- ddns-go / lumen —— 仅 all 模式注入 ----
+if [ "$MODE" = "all" ]; then
+  # ddns-go（xxosdev 的 monorepo，含前端 luci-app-ddns-go + 后端 ddns-go；
+  # lyq 源的 openwrt feed 不带，immortalwrt 源自带会跳过）
+  if ! pkg_present luci-app-ddns-go || ! pkg_present ddns-go; then
+    ddtmp="$(mktemp -d)/ddnsgo"
+    if clone "https://github.com/xxosdev/luci-app-ddns-go" "$ddtmp" "main"; then
+      copy_pkg "$ddtmp/luci-app-ddns-go" luci-app-ddns-go
+      copy_pkg "$ddtmp/ddns-go" ddns-go
+    else
+      echo "::warning::ddns-go 拉取失败，跳过"
+    fi
+  fi
+
+  # lumen（LED 屏/灯效控制，xxosdev/luci-app-lumen，单包）
+  if ! pkg_present luci-app-lumen; then
+    lmtmp="$(mktemp -d)/lumen"
+    if clone "https://github.com/xxosdev/luci-app-lumen" "$lmtmp" "main"; then
+      copy_pkg "$lmtmp" luci-app-lumen
+    else
+      echo "::warning::luci-app-lumen 拉取失败，跳过"
+    fi
+  fi
 fi
 
 # name|repo|branch|subdir(可空)
@@ -138,10 +146,13 @@ luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nik
 
 case "$MODE" in
   common)
-    ENABLED="luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-nikki" ;;
+    # common 层的 upnp/samba/ttyd/wol 均为上游 feed 自带，kms 已在上面注入，
+    # 无需再从外部仓库拉包，这里留空。
+    ENABLED="" ;;
   all)
     ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
   *)
+    # 自定义包名模式：拉用户显式指定的包
     ENABLED="$MODE" ;;
 esac
 
