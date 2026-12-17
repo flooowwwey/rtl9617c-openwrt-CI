@@ -4,7 +4,7 @@
 # 运行目录：上游源码根目录；时机：feeds install 之后、加载 .config / defconfig 之前
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
-#   none   —— 不拉任何可选插件（默认）；仅 xxstyle 主题套件始终注入
+#   none   —— 不拉任何可选插件（默认）；仅 xxstyle 主题套件 + IPTV 依赖始终注入
 #   common —— kms(vlmcsd) 外部包（配合 plugins-common.config 编译 upnp/kms/samba/ttyd/wol）
 #   all    —— 下表全部外部插件 + kms / ddns-go / lumen
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
@@ -58,7 +58,9 @@ fi
 # ---- 别人 PT1570 固件同款插件（始终注入，与 plugins 模式无关）----
 # 从外部仓库把包拷进 package/custom；源码树/feeds 已有同名包则跳过。
 # 参数：$1=目标包名 $2=源路径(含 Makefile) —— 由下面的 wrapper 组装。
-pkg_present() { find package -maxdepth 6 -type d -name "$1" 2>/dev/null | grep -q .; }
+# 同时识别实体目录与 feeds install 创建的符号链接（-type l），
+# 避免 ImmortalWrt 源自带同名包时被误判缺失而重复注入。
+pkg_present() { find package -maxdepth 6 \( -type d -o -type l \) -name "$1" 2>/dev/null | grep -q .; }
 copy_pkg() { # $1=源目录 $2=目标包名
   if pkg_present "$2"; then echo "跳过 $2：源码树已存在"; return 0; fi
   [ -f "$1/Makefile" ] || { echo "::warning::$2 无 Makefile，跳过"; return 0; }
@@ -82,9 +84,24 @@ else
   echo "XxStyle 4 件套已齐全，跳过拉取"
 fi
 
-# none：不拉任何可选外部包（xxstyle 主题套件始终注入，已在上面完成）
+# ---- IPTV v2 依赖补齐（始终注入，三档都需要）----
+# luci-app-rtl9617c-iptv-v2 在 common.config 始终层勾选，其依赖 msd_lite / rtp2httpd
+# 只存在于 ImmortalWrt 的 packages feed；lyq1996 源锁定的是 OpenWrt 官方 packages
+# （不含这两个包），defconfig 会静默丢弃缺失依赖，直到 apk install 才报
+# "no such package" 使编译失败。这里从 immortalwrt/packages 补齐；已有则跳过。
+if ! pkg_present msd_lite || ! pkg_present rtp2httpd; then
+  iptmp="$(mktemp -d)/iptvdeps"
+  if clone "https://github.com/immortalwrt/packages" "$iptmp" "master"; then
+    copy_pkg "$iptmp/net/msd_lite" msd_lite
+    copy_pkg "$iptmp/net/rtp2httpd" rtp2httpd
+  else
+    echo "::warning::IPTV 依赖包拉取失败，固件将缺 msd_lite/rtp2httpd"
+  fi
+fi
+
+# none：不拉任何可选外部包（xxstyle 主题套件 + IPTV 依赖始终注入，已在上面完成）
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
-  echo "none 模式：仅注入 xxstyle 主题套件，不拉任何可选插件"
+  echo "none 模式：仅注入 xxstyle 主题套件 + IPTV 依赖，不拉任何可选插件"
   exit 0
 fi
 
