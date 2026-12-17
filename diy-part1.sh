@@ -4,8 +4,8 @@
 # 运行目录：上游源码根目录；时机：feeds install 之后、加载 .config / defconfig 之前
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
-#   none   —— 不拉任何插件（默认，最安全）
-#   common —— passwall / smartdns / mosdns / taskplan / nikki / fluent
+#   none   —— 不拉任何可选插件（默认）；xxstyle 主题套件 + lumen 始终注入
+#   common —— smartdns / mosdns / taskplan / nikki
 #   all    —— 下表全部插件
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
 #
@@ -55,44 +55,74 @@ if [ -f "$TTYD_FIX_PATCH" ]; then
   done
 fi
 
-# ---- 主题兜底（与 plugins 模式无关，始终执行）----
-# Argon 主题原本来自第三方 kenzok8 feed；lyq1996 上游 2026-12-08 起删除了该 feed，
-# luci-theme-argon 包消失，固件就没有可用主题。这里检测：
-#   - 源码树/feeds 里有 Argon（ImmortalWrt 源自带）→ 保持 Argon，不动
-#   - 没有 Argon（lyq1996 源）→ 默认拉入 Fluent 主题
-# Fluent 的设置页 fluent-config 内置在主包内（view/fluent-config.js + /etc/config/fluent），
-# 不需要单独包；默认主题切换由 diy-part2.sh 的 uci-defaults 负责。
-mkdir -p "$PKG_DIR"
-has_argon=0
-if find feeds package -maxdepth 6 -type d -name "luci-theme-argon" 2>/dev/null | grep -q .; then
-  has_argon=1
-fi
+# ---- 别人 PT1570 固件同款插件（始终注入，与 plugins 模式无关）----
+# 从外部仓库把包拷进 package/custom；源码树/feeds 已有同名包则跳过。
+# 参数：$1=目标包名 $2=源路径(含 Makefile) —— 由下面的 wrapper 组装。
+pkg_present() { find package -maxdepth 6 -type d -name "$1" 2>/dev/null | grep -q .; }
+copy_pkg() { # $1=源目录 $2=目标包名
+  if pkg_present "$2"; then echo "跳过 $2：源码树已存在"; return 0; fi
+  [ -f "$1/Makefile" ] || { echo "::warning::$2 无 Makefile，跳过"; return 0; }
+  cp -r "$1" "$PKG_DIR/$2"
+  echo "✅ $2 -> $PKG_DIR/$2"
+}
 
-if [ "$has_argon" -eq 0 ]; then
-  if find package -maxdepth 6 -type d -name "luci-theme-fluent" 2>/dev/null | grep -q .; then
-    echo "跳过 luci-theme-fluent：源码树已存在同名包"
+# XxStyle 主题 4 件套（xxosdev/luci-theme-xxstyle v1.3.1，别人固件同款）
+# packages/ 下有 4 个包；默认主题切换由 diy-part2.sh 的 97-luci-theme-default 负责。
+XXSTYLE_PKGS="luci-theme-xxstyle luci-app-xxstyle xxstyle-data xxstyle-stun"
+need_xxstyle=0
+for p in $XXSTYLE_PKGS; do pkg_present "$p" || { need_xxstyle=1; break; }; done
+if [ "$need_xxstyle" -eq 1 ]; then
+  xxtmp="$(mktemp -d)/xxstyle"
+  if clone "https://github.com/xxosdev/luci-theme-xxstyle" "$xxtmp" "main" && [ -d "$xxtmp/packages" ]; then
+    for p in $XXSTYLE_PKGS; do copy_pkg "$xxtmp/packages/$p" "$p"; done
   else
-    tmp="$(mktemp -d)/fluent"
-    if clone "https://github.com/LazuliKao/luci-theme-fluent" "$tmp" "package" \
-       && [ -f "$tmp/luci-theme-fluent/Makefile" ]; then
-      cp -r "$tmp/luci-theme-fluent" "$PKG_DIR/luci-theme-fluent"
-      echo "✅ 无 Argon，已注入默认主题 luci-theme-fluent（含 fluent-config）-> $PKG_DIR/luci-theme-fluent"
-    else
-      echo "::warning::luci-theme-fluent 拉取失败，固件可能没有可用主题"
-    fi
+    echo "::warning::XxStyle 套件拉取失败，固件将不含 xxstyle 主题"
   fi
 else
-  echo "检测到上游 Argon 主题，保持 Argon 为默认"
+  echo "XxStyle 4 件套已齐全，跳过拉取"
+fi
+
+# ddns-go（xxosdev 的 monorepo，含前端 luci-app-ddns-go + 后端 ddns-go；
+# lyq 源的 openwrt feed 不带这两个包，需外部注入；immortalwrt 源自带会跳过）
+if ! pkg_present luci-app-ddns-go || ! pkg_present ddns-go; then
+  ddtmp="$(mktemp -d)/ddnsgo"
+  if clone "https://github.com/xxosdev/luci-app-ddns-go" "$ddtmp" "main"; then
+    copy_pkg "$ddtmp/luci-app-ddns-go" luci-app-ddns-go
+    copy_pkg "$ddtmp/ddns-go" ddns-go
+  else
+    echo "::warning::ddns-go 拉取失败，跳过"
+  fi
+fi
+
+# lumen（LED 屏/灯效控制，xxosdev/luci-app-lumen，单包）
+if ! pkg_present luci-app-lumen; then
+  lmtmp="$(mktemp -d)/lumen"
+  if clone "https://github.com/xxosdev/luci-app-lumen" "$lmtmp" "main"; then
+    copy_pkg "$lmtmp" luci-app-lumen
+  else
+    echo "::warning::luci-app-lumen 拉取失败，跳过"
+  fi
+fi
+
+# vlmcsd（KMS 激活服务；lyq 源的 openwrt feed 不带，从 immortalwrt 官方源补齐）
+# 前端 applications/luci-app-vlmcsd + 后端 net/vlmcsd，用 sparse clone 只取这两处。
+if ! pkg_present luci-app-vlmcsd || ! pkg_present vlmcsd; then
+  vltmp="$(mktemp -d)/vlmcsd"
+  if clone "https://github.com/immortalwrt/luci" "$vltmp/luci" "master"; then
+    copy_pkg "$vltmp/luci/applications/luci-app-vlmcsd" luci-app-vlmcsd
+  fi
+  if clone "https://github.com/immortalwrt/packages" "$vltmp/pkgs" "master"; then
+    copy_pkg "$vltmp/pkgs/net/vlmcsd" vlmcsd
+  fi
 fi
 
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
-  echo "未启用可选插件（主题兜底已处理）"
+  echo "未启用可选插件（xxstyle 主题套件 + lumen 已注入）"
   exit 0
 fi
 
 # name|repo|branch|subdir(可空)
 PLUGINS="
-luci-app-passwall|https://github.com/Openwrt-Passwall/openwrt-passwall|main|luci-app-passwall
 luci-app-openclash|https://github.com/vernesong/OpenClash|master|luci-app-openclash
 luci-app-mosdns|https://github.com/sbwml/luci-app-mosdns|v5|luci-app-mosdns
 luci-app-smartdns|https://github.com/pymumu/luci-app-smartdns|master|
@@ -103,13 +133,12 @@ luci-app-owq-wol|https://github.com/isalikai/luci-app-owq-wol|main|
 luci-app-watchdog|https://github.com/sirpdboy/luci-app-watchdog|main|luci-app-watchdog
 luci-app-taskplan|https://github.com/sirpdboy/luci-app-taskplan|main|luci-app-taskplan
 luci-app-easytier|https://github.com/EasyTier/luci-app-easytier|main|luci-app-easytier
-luci-theme-fluent|https://github.com/LazuliKao/luci-theme-fluent|package|luci-theme-fluent
 luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nikki
 "
 
 case "$MODE" in
   common)
-    ENABLED="luci-app-passwall luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-nikki luci-theme-fluent" ;;
+    ENABLED="luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-nikki" ;;
   all)
     ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
   *)

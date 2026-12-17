@@ -59,7 +59,12 @@ scripts/cache-roll.jq         # 缓存族分组规则（rollover 只保留最新
 
 `diy-part1.sh` / `diy-part2.sh` ：
 
-- `diy-part1.sh`：`plugins=common` 拉 passwall / smartdns / mosdns / taskplan / nikki / fluent；`all` 拉全部 13 个插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。
-- **拉了包不等于会编译**：还要在 `configs/common.config` 里取消对应 `CONFIG_PACKAGE_xxx=y` 的注释。
-- `diy-part2.sh`：默认时区 `CST-8 / Asia/Shanghai`（含升级保留配置的 uci-defaults）、**主机名按机型名生成**（`PROFILE` 去掉 4GE/2P5G/CU/CT/ASIC 后缀，如 `PT1570-H10`、`PT1500-H01`、`TYFZA1`）、LuCI 默认语言 zh_cn等。
+- `diy-part1.sh`：
+  - **始终注入**（与 plugins 开关无关）：XxStyle 主题 4 件套（`xxosdev/luci-theme-xxstyle`，v1.3.1）与 `luci-app-lumen`（`xxosdev/luci-app-lumen`），来自别人 PT1570 固件同款生态。
+  - `plugins=common` 拉 smartdns / mosdns / taskplan / nikki；`all` 拉全部可选插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。
+- **PassWall2**：由 `build.yml` 的 feeds 步骤添加 `passwall_packages` + `passwall2` 两个 feed 提供（替代原 passwall v1），核心包 xray-core / sing-box / geoview 等自动带入。
+- **代理插件运行时二选一**：PassWall2 与 Nikki 都是透明代理，均会接管 nftables 转发/DNS，**同时编译进固件没问题，但运行时只启用其中一个**（别人 PT1570 固件只装了 PassWall2）。两者与 multiwan 都可共存（multiwan 默认 `proxy_compat=1`）。
+- **标准 feed 插件**（两套上游 luci feed 自带，直接在 common.config 勾选）：ddns-go / filemanager / package-manager / pbr / upnp / vlmcsd；IPTV（`luci-app-rtl9617c-iptv-v2`）由 rtl9617c feed 的 submodule 自动带入。
+- **拉了包不等于会编译**：还要在 `configs/common.config` 里取消对应 `CONFIG_PACKAGE_xxx=y` 的注释（上面列出的已默认勾选）。
+- `diy-part2.sh`：默认时区 `CST-8 / Asia/Shanghai`（含升级保留配置的 uci-defaults）、**主机名按机型名生成**（`PROFILE` 去掉 4GE/2P5G/CU/CT/ASIC 后缀，如 `PT1570-H10`、`PT1500-H01`、`TYFZA1`）、LuCI 默认语言 zh_cn、**默认主题 XxStyle**（旧的 Fluent 兜底已移除）等。
 - 需要额外开机文件可在本仓库创建 `files/`，`prepare-config.sh` 会复制到上游源码根目录。

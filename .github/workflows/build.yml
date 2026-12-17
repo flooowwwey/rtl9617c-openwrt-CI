@@ -370,8 +370,33 @@ jobs:
       - name: Update & install feeds
         run: |
           cd "$CACHE_ROOT"
+          # passwall2 及其核心（xray-core / sing-box / geoview 等）由独立 feed 提供
+          cat > feeds.tmp <<'EOF'
+          src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main
+          src-git passwall2 https://github.com/Openwrt-Passwall/openwrt-passwall2.git;main
+          EOF
+          cat feeds.conf.default >> feeds.tmp
+          mv feeds.tmp feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+
+      # ImmortalWrt 源锁定的 packages@7a34fbb3 把 rust 的 llvm.download-ci-llvm
+      # 设为 true，bootstrap 会去 ci-artifacts.rust-lang.org 拉已删除的预编译
+      # LLVM（rust-dev-1.96.1... -> 404），导致 host rust 编译失败。强制改 false。
+      # 两套源均安全：已是 false 的不动；文件不存在则跳过。
+      - name: Fix rust host build (disable CI LLVM download)
+        run: |
+          set -euo pipefail
+          cd "$CACHE_ROOT"
+          found=0
+          while IFS= read -r mk; do
+            found=1
+            sed -i 's/llvm\.download-ci-llvm=true/llvm.download-ci-llvm=false/g' "$mk"
+            echo "patched: $mk -> download-ci-llvm=false"
+          done < <(find feeds package -path '*/lang/rust/Makefile' -type f 2>/dev/null)
+          if [ "$found" = "0" ]; then
+            echo "::warning::未找到 rust Makefile，跳过（本次可能不需要 rust）"
+          fi
 
       - name: Pull optional plugins (diy-part1.sh)
         env:

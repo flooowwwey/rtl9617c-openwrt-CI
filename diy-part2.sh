@@ -5,6 +5,7 @@
 #   1a) 主机名 = 机型名（去掉 4GE / 2P5G / CU / CT 后缀）
 #   2) 固件版本只追加构建时间
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
+#   4a) 默认主题 XxStyle（1c 段；主题套件由 diy-part1.sh 注入）
 #   5) WiFi 首次开机默认启用（编译期补丁，2bis 段）
 #
 # 注：面板 LED（PON/WiFi/USB/FXS）、机身按钮（reset/rfkill/lights_toggle/WPS）
@@ -104,20 +105,14 @@ EOF
 chmod +x files/etc/uci-defaults/98-luci-lang-cn
 echo "✅ uci-defaults LuCI 默认语言 -> zh_cn"
 
-# 1c. 默认主题兜底：优先 Argon；若源码树/feeds 没有 Argon（lyq1996 上游已删
-#     kenzok8 feed），diy-part1.sh 会拉入 Fluent，这里就把 Fluent 设为默认。
-#     fluent-config 设置页内置在 luci-theme-fluent 主包内，无需单独包。
+# 1c. 默认主题兜底：XxStyle 主题套件由 diy-part1.sh 始终注入，这里把它设为默认
+#     （与别人 PT1570 固件一致；旧的 Fluent 兜底已移除）。
 #     处理三种情况（不覆盖用户手动选过的有效主题）：
 #       - 首次开机 mediaurlbase 为空 / bootstrap -> 设为默认主题
-#       - 保留配置升级后旧主题（如旧版固件的 Argon）已不在固件中 -> 回退默认主题
+#       - 保留配置升级后旧主题（如旧版固件的 Argon/Fluent）已不在固件中 -> 回退默认主题
 #       - 清理 /etc/config/luci 中指向已卸载主题的 luci.themes.* 残留条目
-if find feeds package -maxdepth 6 -type d -name "luci-theme-argon" 2>/dev/null | grep -q .; then
-  DEF_THEME_NAME='Argon'
-  DEF_THEME_BASE='/luci-static/argon'
-else
-  DEF_THEME_NAME='Fluent'
-  DEF_THEME_BASE='/luci-static/fluent'
-fi
+DEF_THEME_NAME='XxStyle'
+DEF_THEME_BASE='/luci-static/xxstyle'
 cat > files/etc/uci-defaults/97-luci-theme-default <<'EOF'
 #!/bin/sh
 # 默认主题兜底 / 失效主题回退（由 diy-part2.sh 按固件实际主题生成）
