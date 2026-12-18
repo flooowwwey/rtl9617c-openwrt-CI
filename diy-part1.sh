@@ -1,32 +1,40 @@
 #!/bin/bash
 # ================================================================
-# diy-part1.sh —— 拉取可选 LuCI 插件到 package/custom
-# 运行目录：上游源码根目录；时机：feeds install 之后、加载 .config / defconfig 之前
+# diy-part1.sh —— 源码准备阶段：打补丁 + 注入外部包
 #
-# 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
-#   none   —— 不拉任何可选插件（默认）；仅 xxstyle 主题套件 + IPTV 依赖始终注入
-#              （两者都放进已注册 feed + 手动建符号链接，不走 package/custom）
-#   common —— kms(vlmcsd) + lumen 外部包（配合 plugins-common.config 编译 upnp/kms/samba/ttyd/wol/lumen）
-#   all    —— 下表全部外部插件 + kms / lumen / ddns-go
-#   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
+# 运行时机：feeds install 之后、defconfig 之前；工作目录 = 源码根目录。
+# 由 workflow 的 plugins 输入注入 DIY_PLUGINS，共四种取值：
+#   none（默认）   ttyd 补丁 + xxstyle 主题 + IPTV 依赖
+#   common        above + KMS(vlmcsd) + lumen
+#   all           above + ddns-go + PLUGINS 表全部插件及其后端依赖
+#   <包名列表>     始终层 + 显式指定的插件（空格分隔，如 "luci-app-tailscale"）
 #
-# ⚠ 关键：apk 仓库索引只扫描已注册 feed 的输出目录（base/luci/packages/...），
-#   不扫 package/custom。凡是要装进固件的包必须放进某个 feed 目录并建
-#   package/feeds/<feed>/<pkg> 符号链接，否则包会编译但进不了 packages.adb。
-#   xxstyle（luci feed）与 IPTV 依赖（packages feed）都是这个模式。
-# ⚠ 还需要把 CONFIG_PACKAGE_<包名>=y 写进 configs/*.config 才会真正编译。
-# ⚠ 源码树/feeds 已有同名包时会跳过，避免 package index 出现重复包。
+# 【关键约定】外部包要真正装进固件必须同时满足：
+#   1) 拷进已注册 feed 并建 package/feeds/<feed>/<pkg> 符号链接，
+#      否则 apk 索引（PACKAGE_SUBDIRS）扫不到 —— package/custom 不在扫描列表；
+#   2) configs/*.config 中存在对应的 CONFIG_PACKAGE_<包名>=y。
+#   另注：./scripts/feeds install 读的是 feeds update 阶段的旧索引，动态拷入的
+#   新包不在其中，会静默跳过、不建符号链接，因此本脚本一律手动 ln。
+#
+# 脚本分四部分：通用函数 → 始终层 → 模式分流 → common / all 层。
 # ================================================================
 
 set -u
 
+# ---------- 全局配置 ----------
 MODE="${DIY_PLUGINS:-none}"
 PKG_DIR="package/custom"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 echo "=========================================="
 echo "拉取可选插件 (diy-part1.sh): ${MODE}"
 echo "=========================================="
 
+# ================================================================
+# 第一部分：通用函数
+# ================================================================
+
+# 浅克隆仓库；$1=url $2=目标目录 $3=分支（可空则用默认分支）
 clone() {
   local url="$1" dir="$2" br="$3"
   if [ -n "$br" ]; then
@@ -36,9 +44,63 @@ clone() {
   fi
 }
 
-# ---- ttyd 修复：libwebsockets 5.1.0 下启动后立即退出 ----
-# 两套源码 feed 锁定的 packages 提交里 ttyd 仍是 1.7.7-r1，搭配 libwebsockets 5.1.0
-# 时会打印 "Listening on port: 7681" 后立即退出（openwrt/packages#31418），
+# 源码树中是否已存在同名包；同时识别实体目录与 feeds install 建的符号链接
+pkg_present() { find package -maxdepth 6 \( -type d -o -type l \) -name "$1" 2>/dev/null | grep -q .; }
+
+# 【custom 模式】拷包到 package/custom；$1=源目录 $2=包名
+copy_pkg() {
+  if pkg_present "$2"; then echo "跳过 $2：源码树已存在"; return 0; fi
+  [ -f "$1/Makefile" ] || { echo "::warning::$2 无 Makefile，跳过"; return 0; }
+  mkdir -p "$PKG_DIR"
+  cp -r "$1" "$PKG_DIR/$2"
+  echo "✅ $2 -> $PKG_DIR/$2"
+}
+
+# 【luci feed 模式】拷包进 luci feed 并建符号链接，使其进入 apk 索引
+# $1=含 Makefile 的源目录  $2=包名  $3=feed 内目录（默认 feeds/luci/extra）
+inject_luci_pkg() {
+  local src="$1" name="$2" feed_dir="${3:-feeds/luci/extra}"
+  if [ -f "package/feeds/luci/$name/Makefile" ]; then
+    echo "跳过 $name：luci feed 符号链接已就绪"
+    return 0
+  fi
+  [ -f "$src/Makefile" ] || { echo "::warning::$name 无 Makefile，跳过"; return 0; }
+  mkdir -p "$feed_dir" package/feeds/luci
+  rm -rf "package/custom/$name"   # 清理旧缓存里错误注入的副本，避免同名包重复
+  [ -d "$feed_dir/$name" ] || cp -r "$src" "$feed_dir/$name"
+  ln -sfn "../../../$feed_dir/$name" "package/feeds/luci/$name"
+  echo "✅ $name -> $feed_dir/$name (+ luci feed 符号链接)"
+}
+
+# 【packages feed 模式】拷包进 packages feed 并建符号链接
+# $1=含 Makefile 的源目录  $2=包名  $3=feed 内子目录（如 net）
+inject_packages_pkg() {
+  local src="$1" name="$2" feed_dir="feeds/packages/$3"
+  if [ -d "$feed_dir/$name" ] && [ -e "package/feeds/packages/$name" ]; then
+    echo "跳过 $name：packages feed 目录与符号链接均已就绪"
+    return 0
+  fi
+  [ -f "$src/Makefile" ] || {
+    echo "::warning::$name 源文件缺失，跳过（apk install 可能报 no such package）"
+    return 0
+  }
+  mkdir -p "$feed_dir" package/feeds/packages
+  [ -d "$feed_dir/$name" ] || cp -r "$src" "$feed_dir/$name"
+  ln -sfn "../../../$feed_dir/$name" "package/feeds/packages/$name"
+  if [ -f "package/feeds/packages/$name/Makefile" ]; then
+    echo "✅ $name: $feed_dir + package 符号链接就绪"
+  else
+    echo "::error::$name 符号链接无效，依赖将缺失"
+  fi
+}
+
+# ================================================================
+# 第二部分：始终层（与 MODE 无关，三档都执行）
+# ================================================================
+
+# ---- 2.1 ttyd 修复：libwebsockets 5.1.0 下启动后立即退出 ----
+# 两套源码 feed 锁定的 packages 提交里 ttyd 仍是 1.7.7-r1，搭配 libwebsockets
+# 5.1.0 时会打印 "Listening on port: 7681" 后立即退出（openwrt/packages#31418），
 # LuCI 终端因此提示连接被拒绝。这里按上游修复补丁并提升 PKG_RELEASE；
 # 若后续 feed 已自带修复则跳过。
 TTYD_FIX_PATCH="$SCRIPT_DIR/scripts/ttyd/110-run-libuv-loop-directly.patch"
@@ -59,28 +121,9 @@ if [ -f "$TTYD_FIX_PATCH" ]; then
   done
 fi
 
-# ---- 别人 PT1570 固件同款插件（始终注入，与 plugins 模式无关）----
-# 从外部仓库把包拷进 package/custom；源码树/feeds 已有同名包则跳过。
-# 参数：$1=目标包名 $2=源路径(含 Makefile) —— 由下面的 wrapper 组装。
-# 同时识别实体目录与 feeds install 建立的符号链接（-type l），
-# 让 ImmortalWrt 源（packages feed 自带这两个包）干净跳过，不做多余 clone。
-pkg_present() { find package -maxdepth 6 \( -type d -o -type l \) -name "$1" 2>/dev/null | grep -q .; }
-copy_pkg() { # $1=源目录 $2=目标包名
-  if pkg_present "$2"; then echo "跳过 $2：源码树已存在"; return 0; fi
-  [ -f "$1/Makefile" ] || { echo "::warning::$2 无 Makefile，跳过"; return 0; }
-  cp -r "$1" "$PKG_DIR/$2"
-  echo "✅ $2 -> $PKG_DIR/$2"
-}
-
-# XxStyle 主题 4 件套（xxosdev/luci-theme-xxstyle v1.3.1，别人固件同款）
-# 必须放进 luci feed 并建 package/feeds/luci/<pkg> 符号链接，让 apk 输出到
-# bin/packages/<arch>/luci/（在 PACKAGE_SUBDIRS 索引扫描列表内）。
-# ⚠ 不能放 package/custom：custom 不在索引列表，包会编译但装不进固件 ——
-#   这正是本次"主题未生效"的根因（uci-defaults 把 mediaurlbase 指向
-#   /luci-static/xxstyle，但固件里根本没有主题文件）。
-# ⚠ 也不能用 ./scripts/feeds install：它读 feeds update 阶段的旧索引，
-#   新拷入的包不在索引里会静默跳过，符号链接根本不建。
-# 默认主题切换仍由 diy-part2.sh 的 97-luci-theme-default 负责。
+# ---- 2.2 XxStyle 主题 4 件套（luci feed）----
+# xxosdev/luci-theme-xxstyle v1.3.1，别人 PT1570 固件同款；默认主题切换由
+# diy-part2.sh 的 97-luci-theme-default 负责。
 XXSTYLE_PKGS="luci-theme-xxstyle luci-app-xxstyle xxstyle-data xxstyle-stun"
 XX_FEED_DIR="feeds/luci/xxstyle-suite"
 need_xxstyle=0
@@ -88,14 +131,8 @@ for p in $XXSTYLE_PKGS; do [ -f "package/feeds/luci/$p/Makefile" ] || need_xxsty
 if [ "$need_xxstyle" -eq 1 ]; then
   xxtmp="$(mktemp -d)/xxstyle"
   if clone "https://github.com/xxosdev/luci-theme-xxstyle" "$xxtmp" "main" && [ -d "$xxtmp/packages" ]; then
-    mkdir -p "$XX_FEED_DIR" package/feeds/luci
     for p in $XXSTYLE_PKGS; do
-      [ -f "$xxtmp/packages/$p/Makefile" ] || { echo "::warning::$p 无 Makefile，跳过"; continue; }
-      # 清理旧缓存里 package/custom 的同名副本（之前错误注入遗留），避免同名包重复编译
-      rm -rf "package/custom/$p"
-      [ -d "$XX_FEED_DIR/$p" ] || cp -r "$xxtmp/packages/$p" "$XX_FEED_DIR/$p"
-      ln -sfn "../../../$XX_FEED_DIR/$p" "package/feeds/luci/$p"
-      echo "✅ $p -> $XX_FEED_DIR/$p (+ luci feed 符号链接)"
+      inject_luci_pkg "$xxtmp/packages/$p" "$p" "$XX_FEED_DIR"
     done
   else
     echo "::warning::XxStyle 套件拉取失败，固件将不含 xxstyle 主题"
@@ -104,32 +141,18 @@ else
   echo "XxStyle 4 件套 luci feed 符号链接已齐全，跳过拉取"
 fi
 
-# ---- IPTV v2 依赖补齐（始终注入，三档都需要）----
-# luci-app-rtl9617c-iptv-v2 在 common.config 始终层勾选，其依赖 msd_lite / rtp2httpd
-# 只存在于 ImmortalWrt 的 packages feed；lyq1996 源锁定的是 OpenWrt 官方 packages
-# （不含这两个包），defconfig 会静默丢弃缺失依赖，直到 apk install 才报
-# "no such package" 使编译失败。
-#
-# 两次失败的教训（务必不要再退回旧写法）：
-#   1) 放 package/custom —— 包能编译，但 apk 输出到 bin/packages/<arch>/custom/，
-#      该目录不在 PACKAGE_SUBDIRS 扫描列表（只扫 base/luci/packages/...），
-#      进不了 packages.adb。
-#   2) 放 feeds/packages/net 再 ./scripts/feeds install —— install 读的是
-#      feeds update 阶段生成的 feeds/packages.index；新拷入的包不在旧索引里，
-#      install 只打印 "No feed for package" 并跳过，符号链接根本没建，
-#      于是包既不编译、也不进 apk 索引。
-#
-# 正确做法：拷进 feeds/packages/net/ 后直接手动建立
-# package/feeds/packages/<pkg> 符号链接（与 feeds install 产物完全一致）。
-# 这样包归属 packages feed，apk 输出到 bin/packages/<arch>/packages/，
-# 被 PACKAGE_SUBDIRS 扫描并收录进 packages.adb。
+# ---- 2.3 IPTV v2 依赖（packages feed）----
+# luci-app-rtl9617c-iptv-v2 在 common.config 始终层勾选，其依赖 msd_lite /
+# rtp2httpd 只存在于 ImmortalWrt 的 packages feed；lyq1996 源锁定的是 OpenWrt
+# 官方 packages（不含这两个包），defconfig 会静默丢弃缺失依赖，直到 apk install
+# 才报 "no such package" 使编译失败。ImmortalWrt 源自带，靠 pkg_present 跳过。
 IPTV_SRC=""
 for p in msd_lite rtp2httpd; do
   if [ -d "feeds/packages/net/$p" ] && [ -e "package/feeds/packages/$p" ]; then
     echo "跳过 $p：packages feed 目录与符号链接均已就绪"
     continue
   fi
-  # 两个包都在同一个上游仓库，只需 clone 一次
+  # 两个包都在同一上游仓库，只需 clone 一次
   if [ -z "$IPTV_SRC" ]; then
     IPTV_SRC="$(mktemp -d)/packages"
     clone "https://github.com/immortalwrt/packages" "$IPTV_SRC" "master" \
@@ -139,27 +162,22 @@ for p in msd_lite rtp2httpd; do
   for cand in "$IPTV_SRC/net/$p" "$IPTV_SRC/packages/net/$p"; do
     [ -f "$cand/Makefile" ] && { src="$cand"; break; }
   done
-  if [ -z "$src" ]; then
-    echo "::warning::$p 源文件缺失，跳过（apk install 可能报 no such package）"
-    continue
-  fi
-  mkdir -p feeds/packages/net package/feeds/packages
-  [ -d "feeds/packages/net/$p" ] || cp -r "$src" "feeds/packages/net/$p"
-  ln -sfn "../../../feeds/packages/net/$p" "package/feeds/packages/$p"
-  if [ -f "package/feeds/packages/$p/Makefile" ]; then
-    echo "✅ $p: feeds/packages/net + package 符号链接就绪"
-  else
-    echo "::error::$p 符号链接无效，IPTV 依赖将缺失"
-  fi
+  inject_packages_pkg "$src" "$p" "net"
 done
 
-# none：不拉任何可选外部包（xxstyle 主题套件 + IPTV 依赖始终注入，已在上面完成）
+# ================================================================
+# 第三部分：模式分流
+# ================================================================
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
   echo "none 模式：仅注入 xxstyle 主题套件 + IPTV 依赖，不拉任何可选插件"
   exit 0
 fi
 
-# ---- KMS（vlmcsd）—— common 与 all 模式注入 ----
+# ================================================================
+# 第四部分：common / all 层
+# ================================================================
+
+# ---- 4.1 KMS（vlmcsd）—— common / all ----
 # lyq 源的 openwrt feed 不带，从 immortalwrt 官方源补齐前后端。
 case "$MODE" in
   common|all)
@@ -175,32 +193,25 @@ case "$MODE" in
     ;;
 esac
 
-# ---- lumen（LED 屏/灯效控制）—— common 与 all 模式注入 ----
-# 和 xxstyle 一样必须放进 luci feed + 手动建符号链接，不能放 package/custom，
-# 否则包编译了却进不了 packages.adb、装不进固件。
+# ---- 4.2 lumen（LED 屏/灯效控制）—— common / all ----
+# 与 xxstyle 同走 luci feed，不能放 package/custom。
 case "$MODE" in
   common|all)
     if [ ! -f "package/feeds/luci/luci-app-lumen/Makefile" ]; then
       lmtmp="$(mktemp -d)/lumen"
-      if clone "https://github.com/xxosdev/luci-app-lumen" "$lmtmp" "main" && [ -f "$lmtmp/Makefile" ]; then
-        mkdir -p feeds/luci/extra package/feeds/luci
-        rm -rf "package/custom/luci-app-lumen"   # 清理旧缓存错误注入的副本
-        [ -d "feeds/luci/extra/luci-app-lumen" ] || cp -r "$lmtmp" "feeds/luci/extra/luci-app-lumen"
-        ln -sfn "../../../feeds/luci/extra/luci-app-lumen" "package/feeds/luci/luci-app-lumen"
-        echo "✅ luci-app-lumen -> feeds/luci/extra/luci-app-lumen (+ luci feed 符号链接)"
+      if clone "https://github.com/xxosdev/luci-app-lumen" "$lmtmp" "main"; then
+        inject_luci_pkg "$lmtmp" "luci-app-lumen"
       else
         echo "::warning::luci-app-lumen 拉取失败，跳过"
       fi
-    else
-      echo "luci-app-lumen luci feed 符号链接已就绪，跳过"
     fi
     ;;
 esac
 
-# ---- ddns-go —— 仅 all 模式注入 ----
+# ---- 4.3 ddns-go —— 仅 all ----
+# xxosdev monorepo，含前端 luci-app-ddns-go + 后端 ddns-go；lyq 源不带，
+# immortalwrt 源自带会跳过。
 if [ "$MODE" = "all" ]; then
-  # ddns-go（xxosdev 的 monorepo，含前端 luci-app-ddns-go + 后端 ddns-go；
-  # lyq 源的 openwrt feed 不带，immortalwrt 源自带会跳过）
   if ! pkg_present luci-app-ddns-go || ! pkg_present ddns-go; then
     ddtmp="$(mktemp -d)/ddnsgo"
     if clone "https://github.com/xxosdev/luci-app-ddns-go" "$ddtmp" "main"; then
@@ -212,7 +223,8 @@ if [ "$MODE" = "all" ]; then
   fi
 fi
 
-# name|repo|branch|subdir(可空)
+# ---- 4.4 插件清单：名称|仓库|分支|子目录（可空）----
+# 仅 all 模式全量启用；自定义包名模式则只拉显式列出的包；common 层留空。
 PLUGINS="
 luci-app-openclash|https://github.com/vernesong/OpenClash|master|luci-app-openclash
 luci-app-mosdns|https://github.com/sbwml/luci-app-mosdns|v5|luci-app-mosdns
@@ -228,34 +240,25 @@ luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nik
 "
 
 case "$MODE" in
-  common)
-    # common 层的 upnp/samba/ttyd/wol 均为上游 feed 自带，kms 已在上面注入，
-    # 无需再从外部仓库拉包，这里留空。
-    ENABLED="" ;;
-  all)
-    ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
-  *)
-    # 自定义包名模式：拉用户显式指定的包
-    ENABLED="$MODE" ;;
+  common) ENABLED="" ;;
+  all)    ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
+  *)      ENABLED="$MODE" ;;   # 自定义包名模式
 esac
 
 mkdir -p "$PKG_DIR"
 
 add_plugin() {
   local name="$1" url="$2" br="$3" sub="$4"
-
   if find package -maxdepth 5 -type d -name "$name" 2>/dev/null | grep -q .; then
     echo "跳过 $name：源码树已存在同名包"
     return 0
   fi
-
   local tmp src=""
   tmp="$(mktemp -d)/src"
   if ! clone "$url" "$tmp" "$br"; then
     echo "::warning::$name 拉取失败，跳过"
     return 0
   fi
-
   if [ -n "$sub" ] && [ -f "$tmp/$sub/Makefile" ]; then
     src="$tmp/$sub"
   elif [ -f "$tmp/$name/Makefile" ]; then
@@ -263,12 +266,10 @@ add_plugin() {
   elif [ -f "$tmp/Makefile" ]; then
     src="$tmp"
   fi
-
   if [ -z "$src" ]; then
     echo "::warning::$name 未找到 Makefile，跳过"
     return 0
   fi
-
   rm -rf "$PKG_DIR/$name"
   cp -r "$src" "$PKG_DIR/$name"
   echo "✅ $name -> $PKG_DIR/$name"
@@ -283,7 +284,9 @@ done <<EOF
 $PLUGINS
 EOF
 
-# lucky 编译链：前端 LUCI_DEPENDS:=+lucky，后端 lucky 同仓库同版本，需一并拷入
+# ---- 4.5 monorepo 后端依赖 ----
+# 这几个前端的 LUCI_DEPENDS 指向同仓库的后端包，需一并拷入。
+# lucky：前端 LUCI_DEPENDS:=+lucky
 case " $ENABLED " in
   *" luci-app-lucky "*)
     tmp="$(mktemp -d)/lucky"
@@ -296,7 +299,7 @@ case " $ENABLED " in
     ;;
 esac
 
-# watchdog 是 monorepo：前端依赖 watchdog 本体，两个包都要拷
+# watchdog：前端依赖 watchdog 本体
 case " $ENABLED " in
   *" luci-app-watchdog "*)
     tmp="$(mktemp -d)/wd"
@@ -309,8 +312,7 @@ case " $ENABLED " in
     ;;
 esac
 
-# nikki 是 monorepo：luci-app-nikki 依赖 nikki，nikki 依赖 mihomo 虚拟包
-# 需把 nikki 核心与 mihomo-meta 一并拷进 package/custom（meta 版提供 mihomo）
+# nikki：luci-app-nikki -> nikki -> mihomo 虚拟包，需 nikki 核心 + mihomo-meta
 case " $ENABLED " in
   *" luci-app-nikki "*)
     tmp="$(mktemp -d)/nikki"
@@ -328,5 +330,12 @@ case " $ENABLED " in
     fi
     ;;
 esac
+
+# ================================================================
+# 已知限制：4.1 / 4.3 / 4.4 / 4.5 的外部包仍落在 package/custom，
+# 按文件头的约定它们只编译、不进 apk 索引，因此不会安装到固件。
+# 若要生效，需按 inject_luci_pkg / inject_packages_pkg 的模式迁到对应 feed
+# （LuCI 应用 -> luci feed，后端守护 -> packages feed）。
+# ================================================================
 
 echo "diy-part1.sh 完成"
