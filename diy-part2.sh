@@ -5,18 +5,14 @@
 # 内容按作用时机分两组：
 #   【首次开机默认值】——改 config_generate + 写 4 个 uci-defaults
 #     1) 时区 CST-8 / Asia/Shanghai（config_generate + 99-timezone-cn）
-#     2) 主机名 = 机型名（config_generate + 96-hostname-model，升级保留配置时兜底）
-#     3) LuCI 默认语言 zh_cn（98-luci-lang-cn，不覆盖用户已选语言）
-#     4) 默认主题 XxStyle（97-luci-theme-default，含失效主题清理）
+#     2) 主机名 = 机型名（config_generate + 96-hostname-model）
+#     3) LuCI 默认语言 zh_cn（98-luci-lang-cn）
+#     4) 默认主题 XxStyle（97-luci-theme-default）
 #        主题套件本体由 diy-part1.sh 注入 luci feed。
 #   【编译期杂项】
 #     5) zoneinfo-asia 加入 .config
 #     6) WiFi 首次开机默认启用（wifi-scripts 补丁）
 #     7) 固件版本号只追加构建时间（openwrt_release / os-release）
-#
-# 注：面板 LED（PON/WiFi/USB/FXS）、机身按钮（reset/rfkill/lights_toggle/WPS）
-#     均由上游 DTS + base-files（rc.button、rc.wps）+ rtl9617c-pon-control 的
-#     pon-leds.uc 管理，本仓库不再覆盖。
 #
 # 写入 .config 的 CONFIG_PACKAGE_* 会由随后的 defconfig 展开。
 # ================================================================
@@ -134,11 +130,7 @@ EOF
 chmod +x files/etc/uci-defaults/98-luci-lang-cn
 echo "✅ uci-defaults LuCI 默认语言 -> zh_cn"
 
-# ---- 4. 默认主题 XxStyle（97-luci-theme-default，旧的 Fluent 兜底已移除）----
-# 处理三种情况（不覆盖用户手动选过的有效主题）：
-#   - 首次开机 mediaurlbase 为空 / bootstrap -> 设为默认主题
-#   - 保留配置升级后旧主题（如旧版固件的 Argon/Fluent）已不在固件中 -> 回退默认主题
-#   - 清理 /etc/config/luci 中指向已卸载主题的 luci.themes.* 残留条目
+# ---- 4. 默认主题 XxStyle（97-luci-theme-default）----
 DEF_THEME_NAME='XxStyle'
 DEF_THEME_BASE='/luci-static/xxstyle'
 cat > files/etc/uci-defaults/97-luci-theme-default <<'EOF'
@@ -213,7 +205,7 @@ else
   echo "::warning::未找到 $DETECT_UC，跳过编译期 WiFi 启用补丁"
 fi
 
-# ---- 7. 固件版本信息：只追加构建时间（不带作者）----
+# ---- 7. 固件版本信息：只追加构建时间----
 [ -z "$FW_BUILD_TIME" ] && FW_BUILD_TIME="$(TZ="${TZ:-Asia/Shanghai}" date '+%m-%d')"
 VER_CODE="$(sed -n 's/^CONFIG_VERSION_CODE="\(.*\)"$/\1/p' .config 2>/dev/null || true)"
 if [ -n "$VER_CODE" ]; then
