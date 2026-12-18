@@ -90,35 +90,49 @@ fi
 # 只存在于 ImmortalWrt 的 packages feed；lyq1996 源锁定的是 OpenWrt 官方 packages
 # （不含这两个包），defconfig 会静默丢弃缺失依赖，直到 apk install 才报
 # "no such package" 使编译失败。
-# 关键：必须把包放进 packages feed 目录（feeds/packages/net/）并重新 feeds install
-# 建立符号链接，让它们随 packages feed 一起被 apk 仓库索引收录。
-# 放 package/custom 无效——custom 不在 apk 索引的 feed 目录列表里，
-# 之前注入到 custom 的包虽然被编译（包数增加），但进不了 packages.adb。
-if ! pkg_present msd_lite || ! pkg_present rtp2httpd; then
-  iptmp="$(mktemp -d)/iptvdeps"
-  if clone "https://github.com/immortalwrt/packages" "$iptmp" "master"; then
-    mkdir -p feeds/packages/net
-    for p in msd_lite rtp2httpd; do
-      if [ -f "$iptmp/net/$p/Makefile" ] && [ ! -d "feeds/packages/net/$p" ]; then
-        cp -r "$iptmp/net/$p" "feeds/packages/net/$p"
-        echo "✅ $p -> feeds/packages/net/$p"
-      fi
-    done
-    # 重新 install 这两个包，建立 package/feeds/packages/<pkg> 符号链接，
-    # 使 defconfig 能识别、且 apk 输出进入 packages feed 索引目录。
-    if [ -x ./scripts/feeds ]; then
-      for p in msd_lite rtp2httpd; do
-        ./scripts/feeds install "$p" >/dev/null 2>&1 \
-          && echo "feeds install: $p" \
-          || echo "::warning::feeds install $p 失败"
-      done
-    else
-      echo "::warning::未找到 scripts/feeds，IPTV 依赖可能无法进入索引"
-    fi
-  else
-    echo "::warning::IPTV 依赖包拉取失败，固件将缺 msd_lite/rtp2httpd"
+#
+# 两次失败的教训（务必不要再退回旧写法）：
+#   1) 放 package/custom —— 包能编译，但 apk 输出到 bin/packages/<arch>/custom/，
+#      该目录不在 PACKAGE_SUBDIRS 扫描列表（只扫 base/luci/packages/...），
+#      进不了 packages.adb。
+#   2) 放 feeds/packages/net 再 ./scripts/feeds install —— install 读的是
+#      feeds update 阶段生成的 feeds/packages.index；新拷入的包不在旧索引里，
+#      install 只打印 "No feed for package" 并跳过，符号链接根本没建，
+#      于是包既不编译、也不进 apk 索引。
+#
+# 正确做法：拷进 feeds/packages/net/ 后直接手动建立
+# package/feeds/packages/<pkg> 符号链接（与 feeds install 产物完全一致）。
+# 这样包归属 packages feed，apk 输出到 bin/packages/<arch>/packages/，
+# 被 PACKAGE_SUBDIRS 扫描并收录进 packages.adb。
+IPTV_SRC=""
+for p in msd_lite rtp2httpd; do
+  if [ -d "feeds/packages/net/$p" ] && [ -e "package/feeds/packages/$p" ]; then
+    echo "跳过 $p：packages feed 目录与符号链接均已就绪"
+    continue
   fi
-fi
+  # 两个包都在同一个上游仓库，只需 clone 一次
+  if [ -z "$IPTV_SRC" ]; then
+    IPTV_SRC="$(mktemp -d)/packages"
+    clone "https://github.com/immortalwrt/packages" "$IPTV_SRC" "master" \
+      || echo "::warning::IPTV 依赖源拉取失败，固件将缺 msd_lite/rtp2httpd"
+  fi
+  src=""
+  for cand in "$IPTV_SRC/net/$p" "$IPTV_SRC/packages/net/$p"; do
+    [ -f "$cand/Makefile" ] && { src="$cand"; break; }
+  done
+  if [ -z "$src" ]; then
+    echo "::warning::$p 源文件缺失，跳过（apk install 可能报 no such package）"
+    continue
+  fi
+  mkdir -p feeds/packages/net package/feeds/packages
+  [ -d "feeds/packages/net/$p" ] || cp -r "$src" "feeds/packages/net/$p"
+  ln -sfn "../../../feeds/packages/net/$p" "package/feeds/packages/$p"
+  if [ -f "package/feeds/packages/$p/Makefile" ]; then
+    echo "✅ $p: feeds/packages/net + package 符号链接就绪"
+  else
+    echo "::error::$p 符号链接无效，IPTV 依赖将缺失"
+  fi
+done
 
 # none：不拉任何可选外部包（xxstyle 主题套件 + IPTV 依赖始终注入，已在上面完成）
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
