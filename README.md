@@ -32,7 +32,7 @@ configs/common.config         # 始终层：基础包 + xxstyle 主题 + RTL9617
 configs/plugins-common.config # common 层：upnp / kms / samba / ttyd / wol
 configs/plugins-all.config    # all 层：passwall2 / nikki / ddns-go / pbr / lumen / easytier / openclash 等
 configs/<profile>.config      # 每个机型的 Target Profile 配置
-diy-part1.sh                  # 按模式拉取外部插件到 package/custom
+diy-part1.sh                  # 按模式拉外部插件；xxstyle/IPTV 依赖进已注册 feed 并建符号链接（进 apk 索引）
 diy-part2.sh                  # 时区 / 主机名 / 固件版本 / LuCI 语言主题 / WiFi 首次开机启用
 files/                        # 自定义覆盖层，prepare-config.sh 复制到源码根
   www/luci-static/resources/view/status/include/10_system.js
@@ -71,7 +71,7 @@ scripts/cache-roll.jq         # 缓存族分组规则（rollover 只保留最新
 | `common` | 始终层 **+ upnp / kms(vlmcsd) / samba / ttyd / wol** | 额外拉 kms(vlmcsd) 前后端（lyq 源缺）；upnp/samba/ttyd/wol 均为上游 feed 自带，无需拉 |
 | `all` | common 层 **+ passwall2 / nikki / openclash / easytier / ddns-go / pbr / lumen / mosdns / smartdns / tailscale / openlist2 / lucky / owq-wol / watchdog / taskplan** | 上表全部外部插件，拉取失败只告警不中断编译 |
 
-- **XxStyle 主题始终注入**：三档都编译（`xxosdev/luci-theme-xxstyle` v1.3.1 + 仪表盘 / data / stun 4 件套），默认主题由 `diy-part2.sh` 切换；别人 PT1570 固件同款生态。
+- **XxStyle 主题始终注入**：三档都编译（`xxosdev/luci-theme-xxstyle` v1.3.1 + 仪表盘 / data / stun 4 件套），默认主题由 `diy-part2.sh` 切换；别人 PT1570 固件同款生态。`diy-part1.sh` 把这 4 个包放进 **luci feed**（`feeds/luci/xxstyle-suite/`）并手动建 `package/feeds/luci/<pkg>` 符号链接，使其 apk 进入 `packages.adb` 从而真正装进固件——**不能放 `package/custom/`**，否则包会编译但装不上，uci-defaults 把 mediaurlbase 指向 `/luci-static/xxstyle` 却无主题文件，表现为"主题未生效"。
 - **PassWall2**：由 `build.yml` 的 feeds 步骤添加 `passwall_packages` + `passwall2` 两个 feed 提供（替代原 passwall v1），核心包 xray-core / sing-box / geoview 等自动带入；仅 `all` 档编译。
 - **代理插件运行时二选一**：PassWall2 与 Nikki 都是透明代理，均会接管 nftables 转发/DNS，**同时编译进固件没问题，但运行时只启用其中一个**（别人 PT1570 固件只装了 PassWall2）。两者与 multiwan 都可共存（multiwan 默认 `proxy_compat=1`）。
 - **标准 feed 插件**：upnp / samba / ttyd / wol / ddns-go / pbr 等由两套上游 luci feed 自带，defconfig 自动展开依赖；IPTV（`luci-app-rtl9617c-iptv-v2`）由 rtl9617c feed 的 submodule 自动带入。

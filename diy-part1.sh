@@ -5,13 +5,16 @@
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
 #   none   —— 不拉任何可选插件（默认）；仅 xxstyle 主题套件 + IPTV 依赖始终注入
-#              （IPTV 依赖补齐进 packages feed 目录，非 package/custom）
+#              （两者都放进已注册 feed + 手动建符号链接，不走 package/custom）
 #   common —— kms(vlmcsd) 外部包（配合 plugins-common.config 编译 upnp/kms/samba/ttyd/wol）
 #   all    —— 下表全部外部插件 + kms / ddns-go / lumen
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
 #
-# ⚠ 拉进 package/custom 只是让包可被索引；还需要把
-#   CONFIG_PACKAGE_<包名>=y 写进 configs/common.config 才会真正编译。
+# ⚠ 关键：apk 仓库索引只扫描已注册 feed 的输出目录（base/luci/packages/...），
+#   不扫 package/custom。凡是要装进固件的包必须放进某个 feed 目录并建
+#   package/feeds/<feed>/<pkg> 符号链接，否则包会编译但进不了 packages.adb。
+#   xxstyle（luci feed）与 IPTV 依赖（packages feed）都是这个模式。
+# ⚠ 还需要把 CONFIG_PACKAGE_<包名>=y 写进 configs/*.config 才会真正编译。
 # ⚠ 源码树/feeds 已有同名包时会跳过，避免 package index 出现重复包。
 # ================================================================
 
@@ -70,19 +73,35 @@ copy_pkg() { # $1=源目录 $2=目标包名
 }
 
 # XxStyle 主题 4 件套（xxosdev/luci-theme-xxstyle v1.3.1，别人固件同款）
-# packages/ 下有 4 个包；默认主题切换由 diy-part2.sh 的 97-luci-theme-default 负责。
+# 必须放进 luci feed 并建 package/feeds/luci/<pkg> 符号链接，让 apk 输出到
+# bin/packages/<arch>/luci/（在 PACKAGE_SUBDIRS 索引扫描列表内）。
+# ⚠ 不能放 package/custom：custom 不在索引列表，包会编译但装不进固件 ——
+#   这正是本次"主题未生效"的根因（uci-defaults 把 mediaurlbase 指向
+#   /luci-static/xxstyle，但固件里根本没有主题文件）。
+# ⚠ 也不能用 ./scripts/feeds install：它读 feeds update 阶段的旧索引，
+#   新拷入的包不在索引里会静默跳过，符号链接根本不建。
+# 默认主题切换仍由 diy-part2.sh 的 97-luci-theme-default 负责。
 XXSTYLE_PKGS="luci-theme-xxstyle luci-app-xxstyle xxstyle-data xxstyle-stun"
+XX_FEED_DIR="feeds/luci/xxstyle-suite"
 need_xxstyle=0
-for p in $XXSTYLE_PKGS; do pkg_present "$p" || { need_xxstyle=1; break; }; done
+for p in $XXSTYLE_PKGS; do [ -f "package/feeds/luci/$p/Makefile" ] || need_xxstyle=1; done
 if [ "$need_xxstyle" -eq 1 ]; then
   xxtmp="$(mktemp -d)/xxstyle"
   if clone "https://github.com/xxosdev/luci-theme-xxstyle" "$xxtmp" "main" && [ -d "$xxtmp/packages" ]; then
-    for p in $XXSTYLE_PKGS; do copy_pkg "$xxtmp/packages/$p" "$p"; done
+    mkdir -p "$XX_FEED_DIR" package/feeds/luci
+    for p in $XXSTYLE_PKGS; do
+      [ -f "$xxtmp/packages/$p/Makefile" ] || { echo "::warning::$p 无 Makefile，跳过"; continue; }
+      # 清理旧缓存里 package/custom 的同名副本（之前错误注入遗留），避免同名包重复编译
+      rm -rf "package/custom/$p"
+      [ -d "$XX_FEED_DIR/$p" ] || cp -r "$xxtmp/packages/$p" "$XX_FEED_DIR/$p"
+      ln -sfn "../../../$XX_FEED_DIR/$p" "package/feeds/luci/$p"
+      echo "✅ $p -> $XX_FEED_DIR/$p (+ luci feed 符号链接)"
+    done
   else
     echo "::warning::XxStyle 套件拉取失败，固件将不含 xxstyle 主题"
   fi
 else
-  echo "XxStyle 4 件套已齐全，跳过拉取"
+  echo "XxStyle 4 件套 luci feed 符号链接已齐全，跳过拉取"
 fi
 
 # ---- IPTV v2 依赖补齐（始终注入，三档都需要）----
