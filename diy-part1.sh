@@ -23,7 +23,6 @@ set -u
 
 # ---------- 全局配置 ----------
 MODE="${DIY_PLUGINS:-none}"
-PKG_DIR="package/custom"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=========================================="
@@ -46,15 +45,6 @@ clone() {
 
 # 源码树中是否已存在同名包；同时识别实体目录与 feeds install 建的符号链接
 pkg_present() { find package -maxdepth 6 \( -type d -o -type l \) -name "$1" 2>/dev/null | grep -q .; }
-
-# 【custom 模式】拷包到 package/custom；$1=源目录 $2=包名
-copy_pkg() {
-  if pkg_present "$2"; then echo "跳过 $2：源码树已存在"; return 0; fi
-  [ -f "$1/Makefile" ] || { echo "::warning::$2 无 Makefile，跳过"; return 0; }
-  mkdir -p "$PKG_DIR"
-  cp -r "$1" "$PKG_DIR/$2"
-  echo "✅ $2 -> $PKG_DIR/$2"
-}
 
 # 【luci feed 模式】拷包进 luci feed 并建符号链接，使其进入 apk 索引
 # $1=含 Makefile 的源目录  $2=包名  $3=feed 内目录（默认 feeds/luci/extra）
@@ -85,6 +75,7 @@ inject_packages_pkg() {
     return 0
   }
   mkdir -p "$feed_dir" package/feeds/packages
+  rm -rf "package/custom/$name"   # 清理旧缓存里错误注入的副本，避免同名包重复
   [ -d "$feed_dir/$name" ] || cp -r "$src" "$feed_dir/$name"
   ln -sfn "../../../$feed_dir/$name" "package/feeds/packages/$name"
   if [ -f "package/feeds/packages/$name/Makefile" ]; then
@@ -179,15 +170,16 @@ fi
 
 # ---- 4.1 KMS（vlmcsd）—— common / all ----
 # lyq 源的 openwrt feed 不带，从 immortalwrt 官方源补齐前后端。
+# 前端进 luci feed、后端进 packages feed； ImmortalWrt 源自带则跳过。
 case "$MODE" in
   common|all)
     if ! pkg_present luci-app-vlmcsd || ! pkg_present vlmcsd; then
       vltmp="$(mktemp -d)/vlmcsd"
       if clone "https://github.com/immortalwrt/luci" "$vltmp/luci" "master"; then
-        copy_pkg "$vltmp/luci/applications/luci-app-vlmcsd" luci-app-vlmcsd
+        inject_luci_pkg "$vltmp/luci/applications/luci-app-vlmcsd" luci-app-vlmcsd
       fi
       if clone "https://github.com/immortalwrt/packages" "$vltmp/pkgs" "master"; then
-        copy_pkg "$vltmp/pkgs/net/vlmcsd" vlmcsd
+        inject_packages_pkg "$vltmp/pkgs/net/vlmcsd" vlmcsd net
       fi
     fi
     ;;
@@ -215,8 +207,8 @@ if [ "$MODE" = "all" ]; then
   if ! pkg_present luci-app-ddns-go || ! pkg_present ddns-go; then
     ddtmp="$(mktemp -d)/ddnsgo"
     if clone "https://github.com/xxosdev/luci-app-ddns-go" "$ddtmp" "main"; then
-      copy_pkg "$ddtmp/luci-app-ddns-go" luci-app-ddns-go
-      copy_pkg "$ddtmp/ddns-go" ddns-go
+      inject_luci_pkg "$ddtmp/luci-app-ddns-go" luci-app-ddns-go
+      inject_packages_pkg "$ddtmp/ddns-go" ddns-go net
     else
       echo "::warning::ddns-go 拉取失败，跳过"
     fi
@@ -245,11 +237,10 @@ case "$MODE" in
   *)      ENABLED="$MODE" ;;   # 自定义包名模式
 esac
 
-mkdir -p "$PKG_DIR"
-
+# 插件表全是 luci-app-* 前端，统一注入 luci feed（源码树已有同名包则 inject 内部跳过）
 add_plugin() {
   local name="$1" url="$2" br="$3" sub="$4"
-  if find package -maxdepth 5 -type d -name "$name" 2>/dev/null | grep -q .; then
+  if [ -f "package/feeds/luci/$name/Makefile" ] || pkg_present "$name"; then
     echo "跳过 $name：源码树已存在同名包"
     return 0
   fi
@@ -270,9 +261,7 @@ add_plugin() {
     echo "::warning::$name 未找到 Makefile，跳过"
     return 0
   fi
-  rm -rf "$PKG_DIR/$name"
-  cp -r "$src" "$PKG_DIR/$name"
-  echo "✅ $name -> $PKG_DIR/$name"
+  inject_luci_pkg "$src" "$name"
 }
 
 while IFS='|' read -r name url br sub; do
@@ -284,17 +273,15 @@ done <<EOF
 $PLUGINS
 EOF
 
-# ---- 4.5 monorepo 后端依赖 ----
-# 这几个前端的 LUCI_DEPENDS 指向同仓库的后端包，需一并拷入。
+# ---- 4.5 monorepo 后端依赖（packages feed）----
+# 这几个前端的 LUCI_DEPENDS 指向同仓库的后端包，需一并注入。
 # lucky：前端 LUCI_DEPENDS:=+lucky
 case " $ENABLED " in
   *" luci-app-lucky "*)
     tmp="$(mktemp -d)/lucky"
     if clone https://github.com/sirpdboy/luci-app-lucky "$tmp" main \
-       && [ -f "$tmp/lucky/Makefile" ] \
-       && ! find -L package -maxdepth 5 -type d -name lucky 2>/dev/null | grep -q .; then
-      cp -r "$tmp/lucky" "$PKG_DIR/lucky"
-      echo "✅ lucky 后端 -> $PKG_DIR/lucky"
+       && [ -f "$tmp/lucky/Makefile" ]; then
+      inject_packages_pkg "$tmp/lucky" lucky net
     fi
     ;;
 esac
@@ -305,9 +292,7 @@ case " $ENABLED " in
     tmp="$(mktemp -d)/wd"
     if clone https://github.com/sirpdboy/luci-app-watchdog "$tmp" main \
        && [ -f "$tmp/watchdog/Makefile" ]; then
-      rm -rf "$PKG_DIR/watchdog"
-      cp -r "$tmp/watchdog" "$PKG_DIR/"
-      echo "✅ watchdog 后端 -> $PKG_DIR/watchdog"
+      inject_packages_pkg "$tmp/watchdog" watchdog net
     fi
     ;;
 esac
@@ -318,24 +303,12 @@ case " $ENABLED " in
     tmp="$(mktemp -d)/nikki"
     if clone https://github.com/nikkinikki-org/OpenWrt-nikki "$tmp" main; then
       for p in nikki mihomo-meta; do
-        if [ -f "$tmp/$p/Makefile" ] && [ ! -d "$PKG_DIR/$p" ]; then
-          cp -r "$tmp/$p" "$PKG_DIR/$p"
-          echo "✅ $p -> $PKG_DIR/$p"
-        elif [ -d "$PKG_DIR/$p" ]; then
-          echo "跳过 $p：$PKG_DIR/$p 已存在"
-        fi
+        inject_packages_pkg "$tmp/$p" "$p" net
       done
     else
       echo "::warning::nikki 依赖包拉取失败，luci-app-nikki 可能编译失败"
     fi
     ;;
 esac
-
-# ================================================================
-# 已知限制：4.1 / 4.3 / 4.4 / 4.5 的外部包仍落在 package/custom，
-# 按文件头的约定它们只编译、不进 apk 索引，因此不会安装到固件。
-# 若要生效，需按 inject_luci_pkg / inject_packages_pkg 的模式迁到对应 feed
-# （LuCI 应用 -> luci feed，后端守护 -> packages feed）。
-# ================================================================
 
 echo "diy-part1.sh 完成"
