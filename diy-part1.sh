@@ -5,6 +5,7 @@
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
 #   none   —— 不拉任何可选插件（默认）；仅 xxstyle 主题套件 + IPTV 依赖始终注入
+#              （IPTV 依赖补齐进 packages feed 目录，非 package/custom）
 #   common —— kms(vlmcsd) 外部包（配合 plugins-common.config 编译 upnp/kms/samba/ttyd/wol）
 #   all    —— 下表全部外部插件 + kms / ddns-go / lumen
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
@@ -58,8 +59,8 @@ fi
 # ---- 别人 PT1570 固件同款插件（始终注入，与 plugins 模式无关）----
 # 从外部仓库把包拷进 package/custom；源码树/feeds 已有同名包则跳过。
 # 参数：$1=目标包名 $2=源路径(含 Makefile) —— 由下面的 wrapper 组装。
-# 同时识别实体目录与 feeds install 创建的符号链接（-type l），
-# 避免 ImmortalWrt 源自带同名包时被误判缺失而重复注入。
+# 同时识别实体目录与 feeds install 建立的符号链接（-type l），
+# 让 ImmortalWrt 源（packages feed 自带这两个包）干净跳过，不做多余 clone。
 pkg_present() { find package -maxdepth 6 \( -type d -o -type l \) -name "$1" 2>/dev/null | grep -q .; }
 copy_pkg() { # $1=源目录 $2=目标包名
   if pkg_present "$2"; then echo "跳过 $2：源码树已存在"; return 0; fi
@@ -88,12 +89,32 @@ fi
 # luci-app-rtl9617c-iptv-v2 在 common.config 始终层勾选，其依赖 msd_lite / rtp2httpd
 # 只存在于 ImmortalWrt 的 packages feed；lyq1996 源锁定的是 OpenWrt 官方 packages
 # （不含这两个包），defconfig 会静默丢弃缺失依赖，直到 apk install 才报
-# "no such package" 使编译失败。这里从 immortalwrt/packages 补齐；已有则跳过。
+# "no such package" 使编译失败。
+# 关键：必须把包放进 packages feed 目录（feeds/packages/net/）并重新 feeds install
+# 建立符号链接，让它们随 packages feed 一起被 apk 仓库索引收录。
+# 放 package/custom 无效——custom 不在 apk 索引的 feed 目录列表里，
+# 之前注入到 custom 的包虽然被编译（包数增加），但进不了 packages.adb。
 if ! pkg_present msd_lite || ! pkg_present rtp2httpd; then
   iptmp="$(mktemp -d)/iptvdeps"
   if clone "https://github.com/immortalwrt/packages" "$iptmp" "master"; then
-    copy_pkg "$iptmp/net/msd_lite" msd_lite
-    copy_pkg "$iptmp/net/rtp2httpd" rtp2httpd
+    mkdir -p feeds/packages/net
+    for p in msd_lite rtp2httpd; do
+      if [ -f "$iptmp/net/$p/Makefile" ] && [ ! -d "feeds/packages/net/$p" ]; then
+        cp -r "$iptmp/net/$p" "feeds/packages/net/$p"
+        echo "✅ $p -> feeds/packages/net/$p"
+      fi
+    done
+    # 重新 install 这两个包，建立 package/feeds/packages/<pkg> 符号链接，
+    # 使 defconfig 能识别、且 apk 输出进入 packages feed 索引目录。
+    if [ -x ./scripts/feeds ]; then
+      for p in msd_lite rtp2httpd; do
+        ./scripts/feeds install "$p" >/dev/null 2>&1 \
+          && echo "feeds install: $p" \
+          || echo "::warning::feeds install $p 失败"
+      done
+    else
+      echo "::warning::未找到 scripts/feeds，IPTV 依赖可能无法进入索引"
+    fi
   else
     echo "::warning::IPTV 依赖包拉取失败，固件将缺 msd_lite/rtp2httpd"
   fi

@@ -75,7 +75,7 @@ scripts/cache-roll.jq         # 缓存族分组规则（rollover 只保留最新
 - **PassWall2**：由 `build.yml` 的 feeds 步骤添加 `passwall_packages` + `passwall2` 两个 feed 提供（替代原 passwall v1），核心包 xray-core / sing-box / geoview 等自动带入；仅 `all` 档编译。
 - **代理插件运行时二选一**：PassWall2 与 Nikki 都是透明代理，均会接管 nftables 转发/DNS，**同时编译进固件没问题，但运行时只启用其中一个**（别人 PT1570 固件只装了 PassWall2）。两者与 multiwan 都可共存（multiwan 默认 `proxy_compat=1`）。
 - **标准 feed 插件**：upnp / samba / ttyd / wol / ddns-go / pbr 等由两套上游 luci feed 自带，defconfig 自动展开依赖；IPTV（`luci-app-rtl9617c-iptv-v2`）由 rtl9617c feed 的 submodule 自动带入。
-- **IPTV 依赖补齐（始终注入）**：`luci-app-rtl9617c-iptv-v2` 依赖 `msd_lite` / `rtp2httpd`，这两个包只在 ImmortalWrt 的 packages feed 里；lyq1996 源锁定 OpenWrt 官方 packages（不含它们），缺失会在 apk install 阶段报 `no such package` 中断编译。`diy-part1.sh` 始终从 `immortalwrt/packages` 补齐这两个包（已有则跳过），三档都注入。
+- **IPTV 依赖补齐（始终注入）**：`luci-app-rtl9617c-iptv-v2` 依赖 `msd_lite` / `rtp2httpd`，这两个包只在 ImmortalWrt 的 packages feed 里；lyq1996 源锁定 OpenWrt 官方 packages（不含它们），缺失会在 apk install 阶段报 `no such package` 中断编译。`diy-part1.sh` 始终从 `immortalwrt/packages` 把这两个包拷进 **`feeds/packages/net/`** 并重新 `feeds install` 建立符号链接（已有则跳过），使其随 packages feed 进入 apk 仓库索引——不能放 `package/custom/`（custom 不在索引目录列表，包会编译但进不了 `packages.adb`）。三档都注入。
 - 也可给 `plugins` 填空格分隔的包名走自定义拉包（如 `luci-app-tailscale`），此时只拉包、编译项需自行加入对应 config 文件。
 - `diy-part2.sh`：默认时区 `CST-8 / Asia/Shanghai`（含升级保留配置的 uci-defaults）、**主机名按机型名生成**（`PROFILE` 去掉 4GE/2P5G/CU/CT/ASIC 后缀，如 `PT1570-H10`、`PT1500-H01`、`TYFZA1`）、LuCI 默认语言 zh_cn、**默认主题 XxStyle**（旧的 Fluent 兜底已移除）等。
 - 需要额外开机文件可在本仓库创建 `files/`，`prepare-config.sh` 会复制到上游源码根目录。
