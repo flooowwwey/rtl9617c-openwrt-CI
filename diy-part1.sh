@@ -6,8 +6,8 @@
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
 #   none   —— 不拉任何可选插件（默认）；仅 xxstyle 主题套件 + IPTV 依赖始终注入
 #              （两者都放进已注册 feed + 手动建符号链接，不走 package/custom）
-#   common —— kms(vlmcsd) 外部包（配合 plugins-common.config 编译 upnp/kms/samba/ttyd/wol）
-#   all    —— 下表全部外部插件 + kms / ddns-go / lumen
+#   common —— kms(vlmcsd) + lumen 外部包（配合 plugins-common.config 编译 upnp/kms/samba/ttyd/wol/lumen）
+#   all    —— 下表全部外部插件 + kms / lumen / ddns-go
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
 #
 # ⚠ 关键：apk 仓库索引只扫描已注册 feed 的输出目录（base/luci/packages/...），
@@ -175,7 +175,29 @@ case "$MODE" in
     ;;
 esac
 
-# ---- ddns-go / lumen —— 仅 all 模式注入 ----
+# ---- lumen（LED 屏/灯效控制）—— common 与 all 模式注入 ----
+# 和 xxstyle 一样必须放进 luci feed + 手动建符号链接，不能放 package/custom，
+# 否则包编译了却进不了 packages.adb、装不进固件。
+case "$MODE" in
+  common|all)
+    if [ ! -f "package/feeds/luci/luci-app-lumen/Makefile" ]; then
+      lmtmp="$(mktemp -d)/lumen"
+      if clone "https://github.com/xxosdev/luci-app-lumen" "$lmtmp" "main" && [ -f "$lmtmp/Makefile" ]; then
+        mkdir -p feeds/luci/extra package/feeds/luci
+        rm -rf "package/custom/luci-app-lumen"   # 清理旧缓存错误注入的副本
+        [ -d "feeds/luci/extra/luci-app-lumen" ] || cp -r "$lmtmp" "feeds/luci/extra/luci-app-lumen"
+        ln -sfn "../../../feeds/luci/extra/luci-app-lumen" "package/feeds/luci/luci-app-lumen"
+        echo "✅ luci-app-lumen -> feeds/luci/extra/luci-app-lumen (+ luci feed 符号链接)"
+      else
+        echo "::warning::luci-app-lumen 拉取失败，跳过"
+      fi
+    else
+      echo "luci-app-lumen luci feed 符号链接已就绪，跳过"
+    fi
+    ;;
+esac
+
+# ---- ddns-go —— 仅 all 模式注入 ----
 if [ "$MODE" = "all" ]; then
   # ddns-go（xxosdev 的 monorepo，含前端 luci-app-ddns-go + 后端 ddns-go；
   # lyq 源的 openwrt feed 不带，immortalwrt 源自带会跳过）
@@ -186,16 +208,6 @@ if [ "$MODE" = "all" ]; then
       copy_pkg "$ddtmp/ddns-go" ddns-go
     else
       echo "::warning::ddns-go 拉取失败，跳过"
-    fi
-  fi
-
-  # lumen（LED 屏/灯效控制，xxosdev/luci-app-lumen，单包）
-  if ! pkg_present luci-app-lumen; then
-    lmtmp="$(mktemp -d)/lumen"
-    if clone "https://github.com/xxosdev/luci-app-lumen" "$lmtmp" "main"; then
-      copy_pkg "$lmtmp" luci-app-lumen
-    else
-      echo "::warning::luci-app-lumen 拉取失败，跳过"
     fi
   fi
 fi

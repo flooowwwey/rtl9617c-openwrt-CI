@@ -20,7 +20,7 @@ cat "$COMMON" "$DEVICE" > "$SRC/.config"
 
 # 可选插件按 plugins 模式叠加：
 #   none   —— 到此为止，不编译任何可选插件
-#   common —— + upnp / kms / samba / ttyd / wol
+#   common —— + upnp / kms / samba / ttyd / wol / lumen
 #   all    —— + 全部插件（在 common 基础上再叠加 all 层）
 case "$MODE" in
   common|all)
