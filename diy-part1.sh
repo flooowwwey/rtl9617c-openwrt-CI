@@ -5,7 +5,7 @@
 # 运行时机：feeds install 之后、defconfig 之前；工作目录 = 源码根目录。
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS，共四种取值：
 #   none（默认）   ttyd 补丁 + xxstyle 主题 + IPTV 依赖
-#   common        above + KMS(vlmcsd) + lumen
+#   common        above + KMS(vlmcsd) + lumen + lucky（前端 + 后端）
 #   all           above + ddns-go + PLUGINS 表全部插件及其后端依赖
 #   <包名列表>     始终层 + 显式指定的插件（空格分隔，如 "luci-app-tailscale"）
 #
@@ -185,7 +185,7 @@ case "$MODE" in
     ;;
 esac
 
-# ---- 4.2 lumen（LED 屏/灯效控制）—— common / all ----
+# ---- 4.2 lumen —— common / all ----
 # 与 xxstyle 同走 luci feed，不能放 package/custom。
 case "$MODE" in
   common|all)
@@ -216,7 +216,7 @@ if [ "$MODE" = "all" ]; then
 fi
 
 # ---- 4.4 插件清单：名称|仓库|分支|子目录（可空）----
-# 仅 all 模式全量启用；自定义包名模式则只拉显式列出的包；common 层留空。
+# all 模式全量启用；common 模式只拉 lucky；自定义包名模式只拉显式列出的包。
 PLUGINS="
 luci-app-openclash|https://github.com/vernesong/OpenClash|master|luci-app-openclash
 luci-app-mosdns|https://github.com/sbwml/luci-app-mosdns|v5|luci-app-mosdns
@@ -232,7 +232,7 @@ luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nik
 "
 
 case "$MODE" in
-  common) ENABLED="" ;;
+  common) ENABLED="luci-app-lucky" ;;
   all)    ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
   *)      ENABLED="$MODE" ;;   # 自定义包名模式
 esac
