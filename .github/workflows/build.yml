@@ -287,6 +287,30 @@ jobs:
           fi
           echo "Rust target 就绪: $TARGET ($SYSROOT)"
 
+          # pon-control 的 Makefile 用 wildcard 优先选 staging_dir/host/bin/cargo
+          # （OpenWrt 自举 rustc，其 sysroot 无 target std）。上面 rustup target add
+          # 装到的是 runner 这套 rustc，路径不同，编译就报 E0463 can't find crate
+          # for core（rustup 答 up to date 也没用）。
+          # 显式把 runner 的 cargo 传给 make（Makefile 用 ?= 定义，环境变量可覆盖），
+          # 并禁止拉 rust/host，确保全程用同一套已装好 target 的工具链。
+          CARGO_BIN=$(command -v cargo 2>/dev/null || true)
+          if [ -z "$CARGO_BIN" ] && [ -x "$(dirname "$RUSTUP_BIN")/cargo" ]; then
+            CARGO_BIN="$(dirname "$RUSTUP_BIN")/cargo"
+          fi
+          if [ -z "$CARGO_BIN" ]; then
+            echo "::error::未找到 cargo，rtl9617c-pon-control 将无法编译"
+            exit 1
+          fi
+          CARGO_DIR=$(dirname "$CARGO_BIN")
+          CARGO_SYSROOT=$("$CARGO_DIR/rustc" --print sysroot 2>/dev/null || true)
+          if [ ! -d "$CARGO_SYSROOT/lib/rustlib/$TARGET/lib" ]; then
+            echo "::error::cargo 配套 rustc 的 sysroot 缺 target（$CARGO_SYSROOT），pon-control 会编译失败"
+            exit 1
+          fi
+          echo "RTL9617C_CARGO=$CARGO_BIN" >> "$GITHUB_ENV"
+          echo "RTL9617C_USE_HOST_RUST=0" >> "$GITHUB_ENV"
+          echo "pon-control 工具链已固定: $CARGO_BIN (sysroot=$CARGO_SYSROOT)"
+
       - name: Clone upstream source
         run: |
           set -euo pipefail
