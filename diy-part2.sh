@@ -66,8 +66,11 @@ HOSTNAME_MODEL="$(profile_hostname "${PROFILE:-}")"
 
 CFG="package/base-files/files/bin/config_generate"
 if [ -f "$CFG" ]; then
-  sed -i "s/option timezone.*/option timezone 'CST-8'/" "$CFG"
-  sed -i "s/option zonename.*/option zonename 'Asia\/Shanghai'/" "$CFG"
+  # 上游新格式：set system.@system[-1].timezone='GMT0' / zonename='UTC'
+  # 用 -E + 分组只替换值，保留左侧 set 前缀（与主机名行同风格）。
+  # 注意 json 覆盖行 uci -q set "system.@...timezone=$timezone" 含引号，不会被匹配。
+  sed -i -E "s/(set system\.@system\[-1\]\.timezone=).*/\1'CST-8'/" "$CFG"
+  sed -i -E "s/(set system\.@system\[-1\]\.zonename=).*/\1'Asia\/Shanghai'/" "$CFG"
   echo "✅ config_generate 默认时区 -> CST-8 / Asia/Shanghai"
 else
   echo "::warning::未找到 $CFG，跳过"
