@@ -85,7 +85,7 @@ on:
         default: auto
         type: string
       plugins:
-        description: "插件档位：none=仅始终层(含xxstyle主题)；common=+upnp/kms/samba/ttyd/wol；all=全部插件"
+        description: "插件档位：none=仅始终层(含xxstyle主题)；common=+upnp/kms/samba/ttyd/wol/lumen/lucky；all=全部插件"
         required: false
         default: none
         type: choice
@@ -380,22 +380,28 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # ImmortalWrt 源锁定的 packages@7a34fbb3 把 rust 的 llvm.download-ci-llvm
-      # 设为 true，bootstrap 会去 ci-artifacts.rust-lang.org 拉已删除的预编译
-      # LLVM（rust-dev-1.96.1... -> 404），导致 host rust 编译失败。强制改 false。
-      # 两套源均安全：已是 false 的不动；文件不存在则跳过。
+      # 兜底：旧 packages 把 rust 的 llvm.download-ci-llvm 设为 true，bootstrap
+      # 会去拉已删除的预编译 LLVM（404）。两套上游当前锁定的 packages 已自带
+      # false（ImmortalWrt 12-18 起还加 --ci false），这里只在仍为 true 时才改，
+      # 不再对已修复的版本误报 patched。
       - name: Fix rust host build (disable CI LLVM download)
         run: |
           set -euo pipefail
           cd "$CACHE_ROOT"
           found=0
+          patched=0
           while IFS= read -r mk; do
             found=1
-            sed -i 's/llvm\.download-ci-llvm=true/llvm.download-ci-llvm=false/g' "$mk"
-            echo "patched: $mk -> download-ci-llvm=false"
+            if grep -q 'llvm\.download-ci-llvm=true' "$mk"; then
+              sed -i 's/llvm\.download-ci-llvm=true/llvm.download-ci-llvm=false/g' "$mk"
+              patched=$((patched + 1))
+              echo "patched: $mk -> download-ci-llvm=false"
+            fi
           done < <(find feeds package -path '*/lang/rust/Makefile' -type f 2>/dev/null)
           if [ "$found" = "0" ]; then
             echo "::warning::未找到 rust Makefile，跳过（本次可能不需要 rust）"
+          elif [ "$patched" -eq 0 ]; then
+            echo "上游已自带 llvm.download-ci-llvm=false，无需补丁"
           fi
 
       - name: Pull optional plugins (diy-part1.sh)
