@@ -317,7 +317,7 @@ jobs:
           sudo mkdir -p "$BUILD_ROOT"
           sudo chown "$USER":"$USER" "$BUILD_ROOT"
           cd "$BUILD_ROOT"
-          git clone "$REPO_URL" -b "$UPSTREAM_REF" --single-branch --depth=1 openwrt
+          if [[ "$UPSTREAM_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then git init openwrt; cd openwrt; git remote add origin "$REPO_URL"; git fetch --depth 1 origin "$UPSTREAM_REF"; git checkout FETCH_HEAD; cd ..; else git clone "$REPO_URL" -b "$UPSTREAM_REF" --single-branch --depth=1 openwrt; fi
           ln -sfn "$BUILD_ROOT/openwrt" "$GITHUB_WORKSPACE/openwrt"
           cd openwrt
           mkdir -p .ccache staging_dir dl
