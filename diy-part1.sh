@@ -311,4 +311,26 @@ case " $ENABLED " in
     ;;
 esac
 
+# ---- 4.6 mimic（UDP 伪装 TCP，eBPF）—— 仅 all ----
+# hack3ric/mimic 官方 openwrt 分支的 net/mimic 包，固定 commit 06283530bc16404eafb699dc99bbcedcbd7a0c19。
+# Makefile 已写死 CHECKSUM_HACK=kprobe + STRIP_BTF_EXT=1，适配无 BTF 内核；
+# 内核侧需 CONFIG_KERNEL_KPROBES/KRETPROBES（见 plugins-all.config）。
+# 浅克隆默认分支不够：init 后 fetch 指定 commit 再 checkout。
+if [ "$MODE" = "all" ]; then
+  if [ -d "feeds/packages/net/mimic" ] && [ -e "package/feeds/packages/mimic" ]; then
+    echo "跳过 mimic：packages feed 目录与符号链接均已就绪"
+  else
+    mimictmp="$(mktemp -d)/mimic"
+    mkdir -p "$mimictmp"
+    if git -C "$mimictmp" init -q \
+       && git -C "$mimictmp" remote add origin https://github.com/hack3ric/mimic \
+       && git -C "$mimictmp" fetch -q --depth 1 origin 06283530bc16404eafb699dc99bbcedcbd7a0c19 \
+       && git -C "$mimictmp" checkout -q FETCH_HEAD \
+       && [ -f "$mimictmp/net/mimic/Makefile" ]; then
+      inject_packages_pkg "$mimictmp/net/mimic" mimic net
+    else
+      echo "::error::mimic 包拉取失败（commit 06283530bc16404eafb699dc99bbcedcbd7a0c19），固件将缺 mimic/kmod-mimic"
+    fi
+  fi
+fi
 echo "diy-part1.sh 完成"
