@@ -334,3 +334,10 @@ if [ "$MODE" = "all" ]; then
   fi
 fi
 echo "diy-part1.sh 完成"
+
+if [ -f "diy/mimic/Makefile" ] && [ -d "feeds/packages/net/mimic" ]; then
+  cp "diy/mimic/Makefile" "feeds/packages/net/mimic/Makefile"
+  echo "mimic 包 Makefile 已覆盖为 0.7.2 版"
+else
+  echo "::error::mimic 0.7.2 Makefile 覆盖失败，固件将是旧版 mimic"
+fi
