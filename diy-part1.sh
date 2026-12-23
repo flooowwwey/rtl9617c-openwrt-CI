@@ -335,9 +335,11 @@ if [ "$MODE" = "all" ]; then
 fi
 echo "diy-part1.sh 完成"
 
-if [ -f "diy/mimic/Makefile" ] && [ -d "feeds/packages/net/mimic" ]; then
-  cp "diy/mimic/Makefile" "feeds/packages/net/mimic/Makefile"
+if [ -f "$GITHUB_WORKSPACE/diy/mimic/Makefile" ] && [ -d "feeds/packages/net/mimic" ]; then
+  cp "$GITHUB_WORKSPACE/diy/mimic/Makefile" "feeds/packages/net/mimic/Makefile"
   echo "mimic 包 Makefile 已覆盖为 0.7.2 版"
+  grep -q "PKG_VERSION := 0.7.2" "feeds/packages/net/mimic/Makefile" || { echo "::error::mimic Makefile 版本校验失败"; exit 1; }
 else
-  echo "::error::mimic 0.7.2 Makefile 覆盖失败，固件将是旧版 mimic"
+  echo "::error::mimic 0.7.2 Makefile 覆盖失败"
+  exit 1
 fi
