@@ -5,7 +5,7 @@ include $(INCLUDE_DIR)/version.mk
 
 PKG_NAME := mimic
 PKG_VERSION := 0.7.2
-PKG_RELEASE := 1
+PKG_RELEASE := 2
 
 commit := a29aa92ba85fae946a3486caea8e095f8a3fe0b8
 PKG_BUILD_DIR := $(BUILD_DIR)/mimic-$(commit)
@@ -59,6 +59,13 @@ export BPF_CFLAGS := \
 	-I$(BPF_HEADERS_DIR)/user_headers/include \
 	-I$(STAGING_DIR)/usr/include \
 	-D__MIPS$(if $(CONFIG_BIG_ENDIAN),EB,EL)__
+
+# Cherry-pick upstream 3c7f805: hide store_packet for kernels without BTF.
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	sed -i 's/^int store_packet(/__hidden int store_packet(/' $(PKG_BUILD_DIR)/bpf/main.c
+	grep -q '^__hidden int store_packet(' $(PKG_BUILD_DIR)/bpf/main.c
+endef
 
 define Build/Compile
 	$(MAKE) -C "$(LINUX_DIR)" $(mimic_kmod_flags) modules
